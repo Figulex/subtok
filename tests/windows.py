@@ -1,0 +1,171 @@
+"""Drives the real Subtok window on Windows, like a user would.
+
+python tests/windows.py path/to/Subtok.exe out-folder [--accurate]
+Needs: pip install playwright pillow soundfile
+"""
+import json, os, re, subprocess, sys, time, traceback, urllib.request
+from pathlib import Path
+
+EXE, OUT, ACCURATE = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), "--accurate" in sys.argv
+API = "http://127.0.0.1:47831/api/"
+# Karissa Hobbs, "Let's Go Fishin'", CC BY-NC-SA 4.0. Only downloaded for the test.
+SONG = "https://raw.githubusercontent.com/librosa/data/main/audio/Karissa_Hobbs_-_Lets_Go_Fishin.hq.ogg"
+EXPECT = {"baby", "beautiful", "day", "call", "work", "sweet", "darling", "time", "hands", "spend", "little", "man"}
+OUT.mkdir(parents=True, exist_ok=True)
+results = []
+
+
+def check(name, ok, note=""):
+    results.append((name, bool(ok), str(note)))
+    print(("PASS  " if ok else "FAIL  ") + name + (f"  ({note})" if note != "" else ""), flush=True)
+
+
+def api(path):
+    with urllib.request.urlopen(API + path, timeout=60) as r:
+        return json.load(r)
+
+
+def grab(name):
+    try:
+        from PIL import ImageGrab
+        ImageGrab.grab().save(OUT / f"{name}-desktop.png")
+    except Exception as e:
+        print("no desktop picture:", e)
+
+
+def make_song():
+    import soundfile as sf
+    raw = OUT / "song.ogg"
+    urllib.request.urlretrieve(SONG, raw)
+    x, sr = sf.read(raw)
+    wav = OUT / "Karissa Hobbs - Lets Go Fishin.wav"
+    sf.write(wav, x[10 * sr:29 * sr], sr)
+    return wav
+
+
+def words_heard(song):
+    heard = {re.sub(r"\W", "", w["t"].lower()) for w in song["words"]}
+    return len(EXPECT & heard)
+
+
+def main():
+    from playwright.sync_api import sync_playwright
+    song = make_song()
+    data = OUT / "data ü"
+    env = {**os.environ, "SUBTOK_DATA": str(data), "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=9333 --autoplay-policy=no-user-gesture-required"}
+    app = subprocess.Popen([str(EXE)], env=env)
+    try:
+        with sync_playwright() as p:
+            page = None
+            for _ in range(60):
+                time.sleep(1)
+                try:
+                    b = p.chromium.connect_over_cdp("http://127.0.0.1:9333")
+                    page = next(q for c in b.contexts for q in c.pages if "47831" in q.url)
+                    break
+                except Exception:
+                    if app.poll() is not None:
+                        break
+            check("the window opens", page is not None, "" if page else f"exit code {app.poll()}")
+            grab("1-start")
+            if not page:
+                return
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.wait_for_selector(".choice", timeout=30000)
+            page.screenshot(path=OUT / "1-setup.png")
+
+            t = time.time()
+            page.locator(".choice", has_text="Quick").click()
+            page.get_by_role("button", name="Download", exact=True).click()
+            page.wait_for_selector(".empty", timeout=1500000)
+            check("the Quick download", api("state")["ready"], f"{time.time() - t:.0f} s")
+
+            t = time.time()
+            page.set_input_files("input[type=file]", str(song))
+            page.wait_for_selector(".dialog .hit, .dialog .hits p:not(:text('Looking...'))", timeout=60000)
+            time.sleep(1)
+            check("lyrics popup answers", True, f"{page.locator('.dialog .hit').count()} results")
+            page.get_by_role("button", name="None of these, listen instead").click()
+            time.sleep(3)
+            page.screenshot(path=OUT / "2-busy.png")
+            page.wait_for_selector(".editor .w", timeout=1200000)
+            sid = api("state")["songs"][0]["id"]
+            s = api("songs/" + sid)
+            check("import with the Quick model", len(s["words"]) > 15, f"{len(s['words'])} words, {s['bpm']} BPM, {time.time() - t:.0f} s")
+            check("the Quick model hears the right words", words_heard(s) >= 8, f"{words_heard(s)} of {len(EXPECT)}")
+            check("words are in order", all(a["s"] < b["s"] for a, b in zip(s["words"], s["words"][1:])))
+
+            page.keyboard.press("Space")
+            time.sleep(4)
+            now = page.evaluate("document.querySelector('#audio').currentTime")
+            page.screenshot(path=OUT / "3-editor.png")
+            grab("3-editor")
+            page.keyboard.press("Space")
+            check("the song plays", now > 2, f"{now:.1f} s")
+
+            n = len(s["words"])
+            page.get_by_role("button", name="Delete", exact=True).click()
+            time.sleep(0.8)
+            less = len(api("songs/" + sid)["words"])
+            page.get_by_role("button", name="Undo", exact=True).click()
+            time.sleep(0.8)
+            check("delete and undo are saved", less == n - 1 and len(api("songs/" + sid)["words"]) == n)
+
+            try:
+                hits = api("search?title=Yesterday&artist=The%20Beatles&duration=125")
+                check("the real lyrics site", len(hits) > 0, f"{len(hits)} results, {sum(h['timed'] for h in hits)} with line times")
+            except Exception as e:
+                check("the real lyrics site", False, getattr(e, "read", lambda: e)())
+
+            if ACCURATE:
+                t = time.time()
+                page.get_by_role("button", name="‹ My songs").click()
+                page.get_by_role("button", name="Settings", exact=True).click()
+                page.get_by_role("button", name="Change", exact=True).click()
+                page.locator(".choice", has_text="Accurate").click()
+                page.get_by_role("button", name="Download", exact=True).click()
+                page.wait_for_selector(".song", timeout=2400000)
+                check("the Accurate download", api("state")["settings"]["model"] == "accurate", f"{time.time() - t:.0f} s")
+                t = time.time()
+                page.locator(".song .open").first.click()
+                page.wait_for_selector(".w")
+                page.get_by_role("button", name="Listen again").first.click()
+                page.locator(".go", has_text="Listen again").click()
+                page.wait_for_selector(".jobline", timeout=20000)
+                page.wait_for_selector(".editor .w", timeout=2400000)
+                time.sleep(1)
+                s = api("songs/" + sid)
+                check("the Accurate model hears the right words", words_heard(s) >= 8, f"{words_heard(s)} of {len(EXPECT)}, {len(s['words'])} words, {time.time() - t:.0f} s")
+                page.screenshot(path=OUT / "4-accurate.png")
+
+            again = subprocess.run([str(EXE)], env=env, timeout=30)
+            check("opening it twice shows the first window", again.returncode == 0 and app.poll() is None)
+            check("no errors on the page", not errors, errors[:3] or "")
+        subprocess.run(["taskkill", "/PID", str(app.pid)], capture_output=True)
+        try:
+            app.wait(20)
+            check("the window closes cleanly", app.returncode == 0, app.returncode)
+        except subprocess.TimeoutExpired:
+            check("the window closes cleanly", False, "still running")
+    finally:
+        if app.poll() is None:
+            grab("9-end")
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(app.pid)], capture_output=True)
+        log = data / "log.txt"
+        if log.exists():
+            print("--- log.txt\n" + log.read_text("utf8", "replace"))
+
+
+try:
+    main()
+except Exception:
+    traceback.print_exc()
+    grab("9-error")
+    check("the test ran to the end", False, "see above")
+bad = [r for r in results if not r[1]]
+table = "| Test | Result | Note |\n|---|---|---|\n" + "\n".join(f"| {n} | {'pass' if ok else '**FAIL**'} | {note} |" for n, ok, note in results)
+if os.environ.get("GITHUB_STEP_SUMMARY"):
+    Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf8").write(table + "\n")
+print(f"\n{len(results) - len(bad)} of {len(results)} passed")
+sys.exit(bool(bad))

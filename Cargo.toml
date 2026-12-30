@@ -1,0 +1,35 @@
+[package]
+name = "subtok"
+version = "0.1.0"
+edition = "2021"
+description = "Turns a song into a word-by-word lyric video"
+
+[dependencies]
+anyhow = "1"
+bzip2 = "0.6.1"
+dirs = "7.0.0"
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic", "directml"] }
+percent-encoding = "2.3.2"
+rustfft = "6.4.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11.3"
+symphonia = { version = "0.6.1", features = ["all"] }
+tar = "0.4.47"
+tokio-util = "0.7.20"
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread","macros","net","fs","time"] }
+futures-util = "0.3"
+tower-http = { version = "0.7.1", features = ["fs"] }
+ureq = { version = "3.6.1", features = ["platform-verifier", "json"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
+
+[profile.release]
+opt-level = 3
+panic = "unwind"
+strip = true
+
+[target."cfg(windows)".dependencies]
+tao = "0.38.1"
+wry = "0.58.3"
+

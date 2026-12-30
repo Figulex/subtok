@@ -1,0 +1,73 @@
+name: Windows
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      accurate:
+        description: Also test the big Accurate model (3 GB, slow)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+      - run: rustup update stable --no-self-update
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+      - name: Put the program in a folder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory out/Subtok | Out-Null
+          Copy-Item target/release/subtok.exe out/Subtok/Subtok.exe
+          Copy-Item README.md, licenses out/Subtok -Recurse
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Subtok-Windows
+          path: out
+
+  window:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: Subtok-Windows
+          path: out
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install playwright pillow soundfile
+      - name: Use the program like a person would
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+          ACCURATE: ${{ (inputs.accurate || contains(github.event.head_commit.message, '[accurate]')) && '--accurate' || '' }}
+        run: python tests/windows.py out/Subtok/Subtok.exe shots $env:ACCURATE
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots
+          path: shots/*.png
+          retention-days: 14

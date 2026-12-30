@@ -1,0 +1,65 @@
+# Subtok: notes for Claude Code
+
+Subtok makes word-by-word lyric videos for TikTok ("brat style" and other looks). Windows app in Rust first; a web version (Docker, homelab) and its phone layout come later.
+
+## Working with the owner
+- Before building something new, ask when to build it and whether they want a mockup first. Say clearly when a task is done.
+- Keep answers short: next action first, numbered steps, no filler. Plain words, no jargon.
+- Text in the program is plain English for someone who doesn't know the technique.
+
+## Status
+**Part 1 is built:** import, BPM, vocal splitting, listening, online lyrics, word timing, editor, songs screen, settings, first-start download.
+**Still to do:**
+- Part 2: text styles, effects, export.
+- Part 3: background clips.
+- Part 4: web version and phone version with sync.
+
+**First job on the owner's PC (RTX 4070 Super):** build, run, and import a song. Check in `%LOCALAPPDATA%\Subtok\log.txt` that the graphics card is really used: a line "graphics card failed..." means it fell back to the processor. Splitting uses DirectML, listening uses CUDA. Neither has ever run on a real card.
+
+## How it is made
+One process: a small axum server on 127.0.0.1:47831 plus a WebView2 window (tao + wry) that shows `ui/`. The same server becomes the web version. No JavaScript build step or framework: `ui/app.js` is plain JavaScript.
+
+| File | Job |
+|---|---|
+| `src/app.rs` | songs on disk, the job steps, import and redo |
+| `src/setup.rs` | pinned downloads with size and SHA-256, resume |
+| `src/audio.rs`, `beat.rs`, `split.rs` | decoding, BPM, vocal splitting (Kim_Vocal_2, ONNX) |
+| `src/whisper.rs` | runs whisper-cli and reads its JSON |
+| `src/lyrics.rs` | LRCLIB search, LRC reading |
+| `src/align.rs` | matches lyrics to heard words, then CTC forced alignment for word times |
+| `src/server.rs`, `window.rs` | API with a Host and `x-lyric` header guard, the window |
+
+Things that were hard to find out:
+- The timing model (Omnilingual ASR CTC) wants the raw 16 kHz sound. Normalising it gives empty output. Token 0 is blank, 4 is space.
+- whisper-cli gets relative paths with the data folder as working folder, so odd letters in the user name can't break it.
+- `-mc 0` for whisper stops it from repeating lines in songs.
+- The .exe needs the manifest in `res/` (common controls v6), or it may not start.
+- `SUBTOK_DATA`, `SUBTOK_LYRICS` and `SUBTOK_MIRROR` change the data folder, lyrics site and download place for tests. `--no-window` starts only the server.
+
+## Tests
+`cargo test` for the logic. `tests/windows.py` drives the real window; GitHub Actions runs it on every push. Put `[accurate]` in a commit message to test the 3 GB model too. Never commit songs, lyrics or models.
+
+## Decisions for the design
+**Layout:** five tabs on PC and phone: Lyrics, Style, Effects, Clips, Video. Grey is the main colour, never blue; the user picks another in Settings. Settings is a popup. "Cinema" (dark, around #3d0d32) may become an optional theme later.
+
+**Text (part 2)**
+- Brat style: Arial Narrow (else Arimo squeezed to 0.82), small letters, justified, slight blur, words appear one by one. Words per screen and lines are set by the user.
+- More styles, such as movie subtitle. No "scatter" style: it was removed on purpose.
+- Installed fonts in a dropdown that previews each font; size, outline, letter spacing, alignment (left, centre, right, justify), letter case (as typed, ABC, abc, Abc), glow, shadow. Colours use a colour picker.
+- Saved styles that can also be removed. How words appear and disappear, and how long.
+- Effects on the whole text or single words: Pixelated, Compressed (like heavy JPEG damage), Blurry, Flicker (very fast, with a speed slider), Stretch (taller, loses its shape). Colour and size per word. An icon on the timeline shows words with effects.
+- Fast words: fade in and fade out share the time on screen, or the word never becomes visible. If words get too big, shrink the whole screen of text, so words never move to another screen.
+- Beat effects, TikTok safe area guide, moving the text on the video, picking part of the song.
+
+**Export (part 2):** frame rate and resolution are choices. Text only: transparent MOV or green MP4.
+
+**Clips (part 3)**
+- Search by theme on Pixabay and Coverr. No Pexels. The user's own videos too. Clips switch on the beat; change length, add, remove, replace.
+- Transitions per clip or for all: cut, fade, black, slide, zoom, blur. Camera looks: Handheld and VHS with optional date. Typical searches: rainy night, night walk, VHS party.
+- TikTok downloads only from creators who allow reuse (idea: yt-dlp, see github.com/Dinoosauro/tiktok-to-ytdlp). Keep a list of downloaded clips and never download one twice.
+- A video can be imported instead of a song. If its sound matches a song that was already edited, ask whether to bring over lyrics, timing and style.
+
+**Web and phone (part 4)**
+- Docker on the homelab, project sync with old versions, and a question when a project was edited in two places.
+- Windows fonts may not be copied to the web server. Missing font: search and download a free one, wait for the PC, upload, or pick another.
+- The phone version is its own layout with five bottom tabs, not a squeezed PC page.
