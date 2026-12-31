@@ -11,8 +11,9 @@ Subtok makes word-by-word lyric videos for TikTok ("brat style" and other looks)
 **Part 1 is built:** import, BPM, vocal splitting, listening, online lyrics, word timing, editor, songs screen, settings, first-start download.
 **Part 2 is built:** Style, Effects and Video tabs, effects per word, saved styles, picking part of the song, export (MP4, transparent MOV, green MP4). 
 **Part 3 is built:** Clips tab (own files, Pixabay, Coverr, TikTok through yt-dlp), clips on the beat, transitions, Look and Camera (Handheld, VHS), a video as import, and recognising a song that was edited before. Not tried with a real Pixabay or Coverr key yet.
+**Part 4, first half, is built:** the homelab version (`SUBTOK_WEB`, Docker) and the phone layout with full screen.
 **Still to do:**
-- Part 4: web version and phone version with sync.
+- Part 4, second half: sync between PC and homelab, old versions, and the question when a song was edited in two places. The mockup is the Design canvas "Subtok on your phone".
 
 **First job on the owner's PC (RTX 4070 Super):** build, run, and import a song. Check in `%LOCALAPPDATA%\Subtok\log.txt` that the graphics card is really used: a line "graphics card failed..." means it fell back to the processor. Splitting uses DirectML, listening uses CUDA. Neither has ever run on a real card.
 
@@ -31,6 +32,7 @@ One process: a small axum server on 127.0.0.1:47831 plus a WebView2 window (tao 
 | `src/clips.rs` | the clip library, video sites, yt-dlp |
 | `src/same.rs` | recognises the same recording, also a part of it |
 | `src/export.rs`, `fonts.rs` | feeds pictures from the window to ffmpeg, lists installed fonts |
+| `src/web.rs` | homelab only: the code and device keys, the hidden Chromium that draws exports, the saved videos |
 | `src/server.rs`, `window.rs` | API with a Host and `x-lyric` header guard, the window |
 
 Things that were hard to find out:
@@ -42,6 +44,8 @@ Things that were hard to find out:
 - `view.clips` is a list of `{id, b, off, tr}`: length in beats, start inside the video, own transition. It starts on the last beat before the video starts and repeats when it is too short. `view.footage` is one video from start to end.
 - TikTok hashtags: yt-dlp can't list them, so `window.rs` opens the real page in a second WebView2 window and `ui/tiktok-list.js` reads the video links there. Messages from it are untrusted (`clips::tag_found` checks everything). If TikTok asks for a check or a sign-in, the user does that in the window; never automate it. If the list stays empty, TikTok probably changed its page. `SUBTOK_TIKTOK` puts a stand-in page there for tests.
 - A song keeps its look in `view` (style, looks, shape, bg, pulse, trim, clips, footage, every, cut, grade) and word effects in the words (`fx`, `n`, `sp`, `c`, `z`). Saved styles are in the settings.
+- Phone layout: `PHONE` in `ui/app.js` switches `buildPhone` and `drawPhone` on. They show the same cards as the PC, one part at a time (`PARTS`), so add a new card in both places. Full screen is only the class `big`.
+- On the homelab, `web::make` opens `/?make=<song>` in a hidden Chromium. That page uses the same `record()` as the PC. The owner's homelab is an i5-7260U (2 cores, 16 GB) behind Tailscale. Hashtag search needs the Windows window, so the website hides it.
 - The .exe needs the manifest in `res/` (common controls v6), or it may not start.
 - `SUBTOK_DATA`, `SUBTOK_LYRICS` and `SUBTOK_MIRROR` change the data folder, lyrics site and download place for tests, and `SUBTOK_VIDEOS` the folder for videos. `SUBTOK_FIND` replaces the video sites. `SUBTOK_DEBUG_PORT` opens a port that lets the test drive the window. `--no-window` starts only the server.
 

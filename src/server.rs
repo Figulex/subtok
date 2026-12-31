@@ -1,5 +1,5 @@
 //! The little web server behind the window. It only listens on this computer.
-use crate::{app::{self, App, Pick}, audio, beat, clips, export, fonts, lyrics, setup};
+use crate::{app::{self, App, Pick}, audio, beat, clips, export, fonts, lyrics, setup, web};
 use axum::{
     body::Body,
     extract::{Path as P, Query, Request, State},
@@ -31,10 +31,23 @@ impl IntoResponse for Oops {
 type R<T> = Result<T, Oops>;
 
 /// Other websites must not be able to talk to this program.
-async fn guard(State(port): State<u16>, req: Request, next: Next) -> Response {
+type Door = Option<Arc<web::Door>>;
+async fn guard(State((port, door)): State<(u16, Door)>, req: Request, next: Next) -> Response {
     let host = req.headers().get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
     let ours = host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}");
     let changes = req.method() != "GET" && req.method() != "HEAD";
+    let ours = match &door {
+        None => ours,
+        // On the homelab the address can be anything, so a key decides. The key only works on the address where it was given.
+        Some(d) => {
+            let p = req.uri().path();
+            let free = ["/app.css", "/archivo.woff2", "/icon.png", "/manifest.json", "/inside", "/api/connect"].contains(&p);
+            if p == "/" && !d.open(req.headers()) {
+                return ([(header::CACHE_CONTROL, "no-store"), (header::CONTENT_SECURITY_POLICY, "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")], axum::response::Html(include_str!("../ui/connect.html"))).into_response();
+            }
+            free || p == "/connect.js" || d.open(req.headers())
+        }
+    };
     if !ours || (changes && !req.headers().contains_key("x-lyric")) {
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -42,14 +55,16 @@ async fn guard(State(port): State<u16>, req: Request, next: Next) -> Response {
     let h = r.headers_mut();
     h.insert("x-content-type-options", "nosniff".parse().unwrap());
     h.insert("cross-origin-resource-policy", "same-origin".parse().unwrap());
-    h.insert("content-security-policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'".parse().unwrap());
+    h.insert("content-security-policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'".parse().unwrap());
     if !h.contains_key(header::CACHE_CONTROL) {
         h.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     }
     r
 }
 
-pub fn router(app: Arc<App>, port: u16, raise: Arc<dyn Fn() + Send + Sync>) -> Router {
+pub fn router(app: Arc<App>, port: u16, raise: Arc<dyn Fn() + Send + Sync>, door: Door) -> Router {
+    let (knock, inside) = (door.clone(), door.clone().map(|d| d.inside.clone()).unwrap_or_default());
+    let own = inside.clone();
     let text = |kind: &'static str, body: &'static [u8]| get(move || async move { ([(header::CONTENT_TYPE, kind)], body) });
     Router::new()
         .route("/", text("text/html; charset=utf-8", include_bytes!("../ui/index.html")))
@@ -60,6 +75,31 @@ pub fn router(app: Arc<App>, port: u16, raise: Arc<dyn Fn() + Send + Sync>) -> R
         .route("/courier.woff2", text("font/woff2", include_bytes!("../ui/courier.woff2")))
         .route("/archivo.woff2", text("font/woff2", include_bytes!("../ui/archivo.woff2")))
         .route("/arimo.woff2", text("font/woff2", include_bytes!("../ui/arimo.woff2")))
+        .route("/connect.js", text("text/javascript; charset=utf-8", include_bytes!("../ui/connect.js")))
+        .route("/icon.png", text("image/png", include_bytes!("../ui/icon.png")))
+        .route("/manifest.json", text("application/manifest+json", include_bytes!("../ui/manifest.json")))
+        .route("/api/connect", post(move |State(a): S, h: HeaderMap, Json(v): Json<Value>| async move {
+            let d = knock.ok_or_else(|| anyhow::anyhow!("not here"))?;
+            let key = d.knock(&a, v["code"].as_str().unwrap_or(""))?;
+            R::Ok(([(header::SET_COOKIE, web::cookie(&key, &h))], Json(json!({}))))
+        }))
+        .route("/inside", get(move |Query(q): Q, h: HeaderMap| async move {
+            if own.is_empty() || q.get("key") != Some(&own) {
+                return StatusCode::FORBIDDEN.into_response();
+            }
+            let g = |k: &str| percent_encoding::utf8_percent_encode(q.get(k).map(|s| s.as_str()).unwrap_or(""), percent_encoding::NON_ALPHANUMERIC).to_string();
+            ([(header::SET_COOKIE, web::cookie(&own, &h)), (header::LOCATION, format!("/?make={}&o={}&id={}", g("make"), g("o"), g("id")))], StatusCode::SEE_OTHER).into_response()
+        }))
+        .route("/api/songs/{id}/make", post(move |State(a): S, P(id): P<String>, Json(v): Json<Value>| async move {
+            if !web::on() {
+                return Err(anyhow::anyhow!("not here").into());
+            }
+            web::make(&a, &inside, port, &id, &v)?;
+            R::Ok(Json(json!({})))
+        }))
+        .route("/api/make", get(|State(a): S| async move { Json(json!(*a.making.now.lock().unwrap())) }).post(|State(a): S, Json(v): Json<Value>| async move { web::news(&a, &v); Json(json!({})) }).delete(|State(a): S| async move { let _ = tokio::task::spawn_blocking(move || web::stop(&a)).await; Json(json!({})) }))
+        .route("/api/videos", get(|| async { Json(json!(web::videos())) }))
+        .route("/api/videos/{name}", get(video).delete(|P(n): P<String>| async move { std::fs::remove_file(web::video(&n)?)?; R::Ok(Json(json!({}))) }))
         .route("/api/ping", get(|| async { "subtok" }))
         .route("/api/raise", post(move || { raise(); async { "ok" } }))
         .route("/api/get-runtime", post(|| async {
@@ -79,7 +119,7 @@ pub fn router(app: Arc<App>, port: u16, raise: Arc<dyn Fn() + Send + Sync>) -> R
         .route("/api/clips/item/{id}/preview", get(|State(a): S, P(id): P<String>, h: HeaderMap| async move { serve(clips::path(&a, &id)?.join("preview.webm"), h).await }))
         .route("/api/clips/item/{id}/thumb", get(|State(a): S, P(id): P<String>, h: HeaderMap| async move { serve(clips::path(&a, &id)?.join("thumb.jpg"), h).await }))
         .route("/api/clips/item/{id}/frames", get(clip_frames))
-        .route("/api/fonts", get(|| async { Json(json!(tokio::task::spawn_blocking(fonts::list).await.unwrap_or_else(|_| fonts::list()))) }))
+        .route("/api/fonts", get(|| async { Json(json!(if web::on() { vec!["Anton".to_string(), "Archivo".into(), "Arimo".into(), "Courier Prime".into()] } else { tokio::task::spawn_blocking(fonts::list).await.unwrap_or_else(|_| fonts::list()).clone() })) }))
         .route("/api/songs/{id}/export", post(export_start))
         .route("/api/export/frame", post(export_frame))
         .route("/api/export/done", post(export_done))
@@ -101,7 +141,7 @@ pub fn router(app: Arc<App>, port: u16, raise: Arc<dyn Fn() + Send + Sync>) -> R
         .route("/api/songs/{id}/beat", get(beat_at))
         .route("/api/songs/{id}/audio", get(sound))
         .route("/api/songs/{id}/wav", get(wav))
-        .layer(axum::middleware::from_fn_with_state(port, guard))
+        .layer(axum::middleware::from_fn_with_state((port, door), guard))
         .with_state(app)
 }
 
@@ -112,7 +152,7 @@ async fn state(State(a): S) -> R<Json<Value>> {
             "songs": b.songs(), "settings": *b.settings.lock().unwrap(), "ready": setup::ready(&b.root, &b.model()),
             "setup": *b.setup.lock().unwrap(), "sizes": setup::sizes(&b.root), "nvidia": setup::nvidia(), "runtime": setup::runtime(), "saver": b.root.join(setup::FFMPEG).exists(), "videos": export::folder().display().to_string(), "folder": b.root.display().to_string(),
             "tiktok": b.root.join(clips::YTDLP).exists(), "have": { "quick": setup::ready(&b.root, "quick"), "accurate": setup::ready(&b.root, "accurate") },
-            "version": env!("CARGO_PKG_VERSION"), "job": *b.job.lock().unwrap(),
+            "web": web::on(), "version": env!("CARGO_PKG_VERSION"), "job": *b.job.lock().unwrap(),
         })
     })
     .await?;
@@ -352,6 +392,15 @@ async fn open_page(State(a): S, Json(v): Json<Value>) -> R<Json<Value>> {
         crate::window::browse(&url);
     }
     Ok(Json(json!({ "url": url })))
+}
+/// A saved video, to watch or to keep.
+async fn video(P(name): P<String>, Query(q): Q, h: HeaderMap) -> R<Response> {
+    let mut r = serve(web::video(&name)?, h).await?;
+    if q.contains_key("keep") {
+        let n = percent_encoding::utf8_percent_encode(&name, percent_encoding::NON_ALPHANUMERIC).to_string();
+        r.headers_mut().insert(header::CONTENT_DISPOSITION, format!("attachment; filename*=UTF-8''{n}").parse()?);
+    }
+    Ok(r)
 }
 /// Opens the folder with the saved videos.
 async fn show_video() -> Json<Value> {

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#262626">
+<title>Subtok</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="app.css">
+<script src="connect.js" defer></script>
+</head>
+<body style="--bg:#262626;--ink:#f0f0f0;--muted:#c4c4c4;--edge:#5c5c5c;--ctl:#404040">
+<form class="connect">
+<h1>connect this device</h1>
+<p>Type the code of your Subtok. It is in the log of the container, or it is the one you chose yourself. You do this once.</p>
+<label class="f">Code<input type="text" name="code" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required></label>
+<button class="go">Connect</button>
+<p role="alert"></p>
+</form>
+</body>
+</html>

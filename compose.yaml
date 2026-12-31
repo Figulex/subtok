@@ -1,0 +1,19 @@
+services:
+  subtok:
+    build: https://github.com/Figulex/subtok.git#main
+    image: subtok
+    container_name: subtok
+    init: true
+    restart: unless-stopped
+    ports:
+      - "47831:47831"
+    environment:
+      # The code you type once on your phone. Pick your own, at least 6 letters or numbers.
+      SUBTOK_CODE: "change-this-code"
+    volumes:
+      - subtok:/data
+    # Other programs on your homelab go first when it's busy.
+    cpu_shares: 512
+
+volumes:
+  subtok:

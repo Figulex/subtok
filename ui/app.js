@@ -24,7 +24,7 @@ const api = async (path, body, method) => {
   return v;
 };
 let toastT;
-const toast = (msg) => { const t = $('#toast'); t.replaceChildren(h('div', String(msg?.message || msg))); clearTimeout(toastT); toastT = setTimeout(() => t.replaceChildren(), 6500); };
+const toast = (msg) => { const t = $('#toast'); t.replaceChildren(h('div', String(msg?.message || msg))); clearTimeout(toastT); toastT = setTimeout(() => t.replaceChildren(), document.body.classList.contains('phone') ? 3500 : 6500); t.onclick = () => t.replaceChildren(); };
 const guard = (f) => async (...a) => { try { return await f(...a); } catch (e) { toast(e); } };
 const mmss = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -99,14 +99,17 @@ function finder(title, artist, duration, use) {
 }
 
 // ---------- shared state
-let S = null, screen = null, narrow = true;
+let S = null, screen = null, narrow = true, again = null;
+/** Small screens get their own layout, with five tabs at the bottom. */
+const PHONE = matchMedia('(max-width: 760px), (max-height: 500px) and (pointer: coarse)');
+const home = () => (S.web ? 'homelab' : 'PC');
 const refresh = async () => { S = await api('state'); paint(S.settings.tint); return S; };
 const setting = (k, v) => { S.settings[k] = v; api('settings', { [k]: v }).catch(toast); };
-function show(fn) { $('#toast').replaceChildren(); screen?.leave?.(); $('#layer').replaceChildren(); closeTop = null; screen = null; screen = fn(); }
+function show(fn) { again = fn; document.body.classList.toggle('phone', PHONE.matches); $('#toast').replaceChildren(); screen?.leave?.(); $('#layer').replaceChildren(); closeTop = null; screen = null; screen = fn(); }
 
 // ---------- first start
 function setupScreen(first = true) {
-  let pick = S.settings.model === 'quick' ? 'quick' : 'accurate', timer;
+  let pick = S.settings.model === 'quick' || (S.web && !S.ready) ? 'quick' : 'accurate', timer;
   const body = h('div.col', { style: 'gap:18px' });
   const draw = () => {
     const s = S.setup;
@@ -117,7 +120,7 @@ function setupScreen(first = true) {
       return;
     }
     const opt = (k, name, what) => h('button.choice', { 'aria-pressed': String(pick === k), onclick: () => { pick = k; draw(); } }, h('span', h('b', name), h('small', what)), h('span.num', S.sizes[k] ? gb(S.sizes[k]) : 'Ready'));
-    body.replaceChildren(h('div.col', { style: 'gap:10px' }, opt('accurate', 'Accurate', S.nvidia ? 'Best with hard songs. Good choice for your NVIDIA card' : 'Best with hard songs, but slow without an NVIDIA card'), opt('quick', 'Quick', 'Faster, but makes more mistakes')), h('div.row', h('button.go', { onclick: begin }, S.sizes[pick] ? 'Download' : 'Use this one'), !first && h('button', { onclick: () => show(songsScreen) }, 'Back')));
+    body.replaceChildren(h('div.col', { style: 'gap:10px' }, opt('accurate', 'Accurate', S.nvidia ? 'Best with hard songs. Good choice for your NVIDIA card' : S.web ? 'A little better with hard songs, but very slow on a homelab' : 'Best with hard songs, but slow without an NVIDIA card'), opt('quick', 'Quick', S.web ? 'The best choice for a homelab' : 'Faster, but makes more mistakes')), h('div.row', h('button.go', { onclick: begin }, S.sizes[pick] ? 'Download' : 'Use this one'), !first && h('button', { onclick: () => show(songsScreen) }, 'Back')));
   };
   const begin = guard(async () => { await api('setup', { model: pick }); await tick(); });
   const tick = async () => {
@@ -128,7 +131,7 @@ function setupScreen(first = true) {
     draw();
     if (S.setup.running) timer = setTimeout(tick, 500);
   };
-  $('#app').replaceChildren(h('main.songs', { style: 'display:flex;align-items:center;justify-content:center' }, h('div.col', { style: 'width:660px;max-width:100%;gap:24px' }, h('h1', first ? 'first, a download' : 'speech model'), h('p', 'The program needs a few models to write down lyrics and time them. You download them once. After that, your songs never leave this PC.'), runtimeNote(), body)));
+  $('#app').replaceChildren(h('main.songs', { style: 'display:flex;align-items:center;justify-content:center' }, h('div.col', { style: 'width:660px;max-width:100%;gap:24px' }, h('h1', first ? 'first, a download' : 'speech model'), h('p', `The program needs a few models to write down lyrics and time them. You download them once. After that, your songs never leave your ${home()}.`), runtimeNote(), body)));
   draw();
   if (S.setup.running) tick();
   return { leave: () => clearTimeout(timer) };
@@ -218,7 +221,7 @@ function songsScreen() {
   };
   const count = S.songs.length;
   const search = h('input', { type: 'text', placeholder: 'Search your songs', 'aria-label': 'Search your songs', style: 'width:270px', oninput: (e) => { find = e.target.value; draw(); } });
-  const page = h('main.songs', h('div.top', h('div', h('h1', 'my songs'), h('p.muted', { style: 'margin-top:8px' }, 'Saved on this PC')), h('div.row', count > 0 && search, h('button.go', { onclick: pickFile }, 'Add a song'), h('button', { onclick: settingsDialog }, 'Settings'))), runtimeNote() || '', busy, grid, file);
+  const page = h('main.songs', h('div.top', h('div', h('h1', 'my songs'), h('p.muted', { style: 'margin-top:8px' }, `Saved on your ${home()}`)), h('div.row', count > 0 && search, h('button.go', { onclick: pickFile }, 'Add a song'), S.web && h('button', { onclick: videosDialog }, 'Saved videos'), h('button', { onclick: settingsDialog }, 'Settings'))), runtimeNote() || '', busy, grid, file);
   const over = h('div.drop', 'Drop your song');
   const on = { dragenter: (e) => { e.preventDefault(); if (!drag++) document.body.append(over); }, dragover: (e) => e.preventDefault(), dragleave: () => { if (--drag <= 0) { drag = 0; over.remove(); } }, drop: (e) => { e.preventDefault(); drag = 0; over.remove(); const f = e.dataTransfer.files[0]; if (f) add(f); }, click: () => { if (menu) { menu = null; draw(); } } };
   for (const [k, f] of Object.entries(on)) window.addEventListener(k, f);
@@ -238,8 +241,8 @@ function settingsDialog() {
       h('h3', 'Colour'), h('div.row', { style: 'gap:12px' }, Object.entries(TINTS).map(([n, [hue, c, up]]) => h('button.sw', { title: n, 'aria-label': n, 'aria-pressed': String(t === n), style: `background:oklch(${0.3 + up} ${c * 1.3} ${hue})`, onclick: () => set(n) })), h('input.sw', { type: 'color', value: custom ? t : '#3d0d32', title: 'Your own colour', 'aria-label': 'Your own colour', 'aria-pressed': String(custom), onchange: (e) => set(e.target.value) })),
       h('h3', 'Speech model'), h('div.row', h('span.grow', S.settings.model === 'quick' ? 'Quick' : 'Accurate'), h('button', { onclick: () => { d.close(); show(() => setupScreen(false)); } }, 'Change')),
       h('h3', 'Language of new songs'), langPick(S.settings.lang || 'auto', (v) => setting('lang', v)),
-      h('label.c', h('input', { type: 'checkbox', checked: S.settings.gpu !== false, onchange: (e) => setting('gpu', e.target.checked) }), 'Use the graphics card (faster)'),
-      h('p.muted', { style: 'font-size:14px;overflow-wrap:anywhere;user-select:text' }, `Version ${S.version}. Your songs are in ${S.folder}`),
+      !S.web && h('label.c', h('input', { type: 'checkbox', checked: S.settings.gpu !== false, onchange: (e) => setting('gpu', e.target.checked) }), 'Use the graphics card (faster)'),
+      h('p.muted', { style: 'font-size:14px;overflow-wrap:anywhere;user-select:text' }, S.web ? `Version ${S.version}. Your songs are on your homelab.` : `Version ${S.version}. Your songs are in ${S.folder}`),
       h('div', h('button.go', { onclick: () => d.close() }, 'Done')));
   };
   const kids = h('div.col');
@@ -310,7 +313,7 @@ function editorScreen(id, say) {
 
   // -- sound
   const play = () => { stopAt = null; demo = null; if (A.paused) { const [a, b] = part(); if (A.currentTime >= b - 0.05 || A.currentTime < a - 0.01) A.currentTime = a; A.play().catch(() => toast("I can't play this file.")); } else A.pause(); };
-  A.onplay = A.onpause = () => { const b = $('.play', root); if (b) b.textContent = A.paused ? 'Play' : 'Pause'; };
+  A.onplay = A.onpause = () => { const b = $('.play', root); if (b) PHONE.matches ? (b.replaceChildren(svg(A.paused ? 'M8 5l12 7-12 7z' : 'M7 5h4v14H7zM14 5h4v14h-4z', 28, 24, true)), b.setAttribute('aria-label', A.paused ? 'Play' : 'Pause')) : (b.textContent = A.paused ? 'Play' : 'Pause'); };
   A.onerror = () => { if (!triedWav && A.getAttribute('src')) { triedWav = true; A.src = `/api/songs/${id}/wav`; } };
 
   // -- other lyrics
@@ -376,12 +379,45 @@ function editorScreen(id, say) {
     el.clock = h('span.num', { style: 'min-width:104px' });
     el.seek = h('input.grow', { type: 'range', min: 0, max: song.duration, step: 0.01, value: 0, 'aria-label': 'Position in the song', oninput: (e) => { stopAt = null; A.currentTime = +e.target.value; follow = true; } });
     el.canvas = h('canvas', { 'aria-label': 'Timeline. Drag a word to move it, or drag its edge to change its length.' });
+    if (PHONE.matches) return buildPhone();
     root.replaceChildren(
       h('header.head', h('button.plain', { style: 'padding:0 6px', onclick: async () => { await flush(); await refresh(); show(songsScreen); } }, '‹ My songs'), h('h1.cut', { title: song.name }, song.name), h('span', { style: 'width:6px' }), el.bpm, h('span.muted', 'BPM'), h('button', { style: 'padding:0 11px', 'aria-label': 'Halve the BPM', onclick: () => setBpm(song.bpm / 2) }, '÷2'), h('button', { style: 'padding:0 11px', 'aria-label': 'Double the BPM', onclick: () => setBpm(song.bpm * 2) }, '×2'), h('span.grow'), el.undo, el.redo, h('button', { onclick: settingsDialog }, 'Settings'), h('button.go', { onclick: exportDialog }, 'Export video')),
       h('main.mid', el.rail, el.side, h('section.view', el.stage, h('label.c', { style: 'min-height:30px' }, h('input', { type: 'checkbox', checked: guide, onchange: (e) => { guide = e.target.checked; ver++; } }), 'Show what TikTok covers'))),
       h('div.bar2', h('button.play', { onclick: play }, 'Play'), el.clock, el.seek, h('select', { 'aria-label': 'Speed', onchange: (e) => { rate = +e.target.value; A.playbackRate = rate; } }, [[1, 'Normal speed'], [0.75, 'Slower'], [0.5, 'Half speed']].map(([v, n]) => h('option', { value: v }, n))), h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: A.volume, 'aria-label': 'Volume', style: 'width:90px', oninput: (e) => { A.volume = +e.target.value; }, onchange: (e) => setting('volume', +e.target.value) }), h('label.c.hide', { title: 'Shows each word on the nearest quarter of a beat, when that is very close' }, el.snap = h('input', { type: 'checkbox', onchange: (e) => edit(() => { ui.snap = e.target.checked; }) }), 'Snap to the beat'), h('button', { title: 'The video starts at this moment', onclick: () => trim(0) }, 'Start here'), h('button', { title: 'The video ends at this moment', onclick: () => trim(1) }, 'End here'), el.whole = h('button', { onclick: () => edit(() => { V.trim = null; }) }, 'Whole song'), h('span.muted.hide', 'Zoom'), h('button', { 'aria-label': 'Zoom out', style: 'width:44px;padding:0', onclick: () => setZoom(zoom / 1.4) }, '−'), h('button', { 'aria-label': 'Zoom in', style: 'width:44px;padding:0', onclick: () => setZoom(zoom * 1.4) }, '+')),
       h('div.time', el.canvas));
     wireCanvas();
+  };
+  /** The phone: a big preview, what you can change below it, and the tabs at the bottom. */
+  const buildPhone = () => {
+    const back = async () => { await flush(); await refresh(); show(songsScreen); }, icon = (o, name, d) => { o.textContent = ''; o.className = 'ic'; o.setAttribute('aria-label', name); o.append(svg(d, 24)); return o; };
+    el.subs = h('nav.subs', { 'aria-label': 'Part of this tab' });
+    el.snap = h('input', { type: 'checkbox', onchange: (e) => edit(() => { ui.snap = e.target.checked; }) });
+    el.whole = h('button', { onclick: () => edit(() => { V.trim = null; }) }, 'Whole song');
+    el.time = h('div.time', el.canvas);
+    const full = h('button.ic.full', { onclick: () => { const on = root.classList.toggle('big'); full.replaceChildren(svg(on ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5', 24)); full.setAttribute('aria-label', on ? 'Leave full screen' : 'Full screen'); if (!on && guide) mark.click(); } }), mark = h('button.mark', { 'aria-pressed': 'false', title: 'Show what TikTok covers', onclick: () => { guide = !guide; ver++; mark.setAttribute('aria-pressed', String(guide)); } }, 'TikTok');
+    full.append(svg('M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5', 24)); full.setAttribute('aria-label', 'Full screen');
+    root.classList.add('ph');
+    root.replaceChildren(
+      h('header.ph-head', h('button.ic', { 'aria-label': 'Back to my songs', onclick: back }, svg('M15 5l-7 7 7 7', 24)), h('button.plain.name', { onclick: songDialog }, h('b.cut', song.name), el.beats = h('small')), icon(el.undo, 'Undo', 'M9 7L4 12l5 5M4 12h11a5 5 0 010 10h-3'), icon(el.redo, 'Redo', 'M15 7l5 5-5 5M20 12H9a5 5 0 000 10h3'), h('button.go', { onclick: exportDialog }, 'Export')),
+      h('section.view', el.stage, full),
+      h('div.ph-play', h('button.play.ic', { onclick: play }), el.seek, el.clock, mark),
+      el.subs, el.side, el.rail);
+    A.onpause(); wireCanvas();
+  };
+  const songDialog = () => {
+    const d = dialog(song.name, [h('div.row', h('span.grow', 'BPM'), h('button', { 'aria-label': 'Halve the BPM', onclick: () => setBpm(song.bpm / 2) }, '÷2'), h('span', { style: 'width:96px' }, el.bpm), h('button', { 'aria-label': 'Double the BPM', onclick: () => setBpm(song.bpm * 2) }, '×2')), h('p.muted', 'The beat decides when clips switch and effects hit.'), h('div.row', h('button', { onclick: () => { d.close(); settingsDialog(); } }, 'Settings'), h('button.go', { onclick: () => d.close() }, 'Done'))]);
+  };
+  const timeCard = () => h('section.card.flat', el.time, h('div.row', h('button.strong', { onclick: startTap, disabled: !W.length }, 'Tap the timing'), h('button', { 'aria-label': 'Zoom out', onclick: () => setZoom(zoom / 1.4) }, '−'), h('button', { 'aria-label': 'Zoom in', onclick: () => setZoom(zoom * 1.4) }, '+'), h('select', { 'aria-label': 'Speed', style: 'width:auto', onchange: (e) => { rate = +e.target.value; A.playbackRate = rate; } }, [[1, 'Normal speed'], [0.75, 'Slower'], [0.5, 'Half speed']].map(([v, n]) => h('option', { value: v, selected: v === rate }, n)))), h('div.row', h('button', { onclick: () => trim(0) }, 'Start here'), h('button', { onclick: () => trim(1) }, 'End here'), el.whole), h('label.c', el.snap, 'Snap to the beat'), h('p.muted', 'Drag a word to move it. "Start here" and "End here" pick the part for your video.'));
+  const clipCards = () => [segs.length ? h('section.card.flat', el.time) : '', slot != null && V.clips[slot] ? slotCard() : fillCard(), V.clips.length > 1 && cutCard() || ''];
+  const PARTS = { Lyrics: { Words: () => [lyricsCard()], 'This word': () => [wordCard()], Timing: () => [timeCard()] }, Style: { Styles: () => [stylesCard()], Text: () => [textCard()], Layout: () => [layoutCard()] }, Effects: { 'On words': () => [fxCard(), h('section.card.flat', wordList())], Look: () => [lookCard()], Movement: () => [moveCard()] }, Clips: { Videos: () => [videosCard()], 'In the video': () => clipCards() }, Video: { Beat: () => [beatCard()], Shape: () => [shapeCard()], Look: () => [gradeCard()], Camera: () => [cameraCard()] } };
+  const subNow = {};
+  const drawPhone = () => {
+    const parts = PARTS[tab], now = parts[subNow[tab]] ? subNow[tab] : Object.keys(parts)[0], key = tab + now, top = el.side.dataset.tab === key ? el.side.scrollTop : 0;
+    el.beats.textContent = `${Math.round(song.bpm)} BPM, ${mmss(song.duration)}`;
+    el.subs.replaceChildren(...Object.keys(parts).map((n) => h('button', { 'aria-pressed': String(n === now), onclick: () => { subNow[tab] = n; fontsOpen = false; draw(); } }, n)));
+    el.side.dataset.tab = key; el.side.replaceChildren(...parts[now]().filter(Boolean)); el.side.scrollTop = top;
+    if (sel !== lastSel) $('.w.sel', el.side)?.scrollIntoView({ block: 'nearest' });
+    lastSel = sel; drawBusy();
   };
   const trim = (side) => { demo = null; const t = Math.round(A.currentTime * 100) / 100, v = [...part()]; v[side] = t; if (v[1] - v[0] < 1) return toast('The video needs to be at least 1 second long.'); edit(() => { V.trim = v[0] <= 0.02 && v[1] >= song.duration - 0.02 ? null : v; }); };
   const setBpm = guard(async (b) => { b = Math.round(b * 100) / 100; if (!(b >= 20 && b <= 400)) { draw(); throw new Error('The BPM must be between 20 and 400.'); } const v = await api(`songs/${id}/beat?bpm=${b}`); edit(() => { song.bpm = v.bpm; song.offset = v.offset; }); });
@@ -398,7 +434,9 @@ function editorScreen(id, say) {
     replan(); nowI = -2;
     el.whole.style.display = V.trim ? '' : 'none';
     el.rail.replaceChildren(...Object.entries(TABS).map(([n, d]) => h('button', { 'aria-pressed': String(tab === n), onclick: () => { if (tapping) endTap(); tab = n; fontsOpen = false; if (n !== 'Clips') slot = null; draw(); } }, svg(d, 24), n)));
+    root.classList.toggle('tapping', !!tapping);
     if (tapping) return drawTap(true);
+    if (PHONE.matches) return drawPhone();
     const scroll = $('.list', root)?.scrollTop || 0, cols = [...el.side.querySelectorAll('.scroll')].map((c) => c.scrollTop), same = el.side.dataset.tab === tab;
     el.side.dataset.tab = tab;
     el.side.replaceChildren(...(tab === 'Style' ? [h('div.scroll', stylesCard(), layoutCard()), h('div.scroll', textCard())] : tab === 'Effects' ? [h('div.scroll', lookCard()), h('div.scroll', moveCard())] : tab === 'Clips' ? [h('div.scroll', videosCard()), h('div.scroll', slot != null && V.clips[slot] ? slotCard() : fillCard(), V.clips.length > 1 && cutCard() || '')] : tab === 'Video' ? [h('div.scroll', shapeCard(), gradeCard()), h('div.scroll', cameraCard(), beatCard())] : [lyricsCard(), h('div.scroll', wordCard(), fxCard())]));
@@ -423,6 +461,10 @@ function editorScreen(id, say) {
       setTimeout(() => t.focus()); return card;
     }
     if (panel === 'listen') { let l = song.lang || 'auto'; card.append(h('p', 'I write down the words again. Your fixes are replaced, but Undo brings them back.'), langPick(l, (v) => { l = v; }), h('div.row', h('button.go', { onclick: () => { song.lang = l; redoWith({ listen: l }); } }, 'Listen again'), h('button', { onclick: closePanel }, 'Close'))); return card; }
+    card.append(wordList());
+    return card;
+  };
+  const wordList = () => {
     const list = h('div.list');
     let row;
     W.forEach((w, i) => {
@@ -430,8 +472,7 @@ function editorScreen(id, say) {
       row.append(h('button.w' + (w.bad ? '.bad' : '') + (i === sel && !multi ? '.sel' : '') + (multi && picks.has(i) ? '.sel' : '') + (dressed(w) ? '.fx' : ''), { onclick: () => { if (multi) { picks.has(i) ? picks.delete(i) : picks.add(i); sel = i; draw(); } else select(i); }, title: w.bad ? "I'm not sure I heard this right" : null, 'data-i': i }, w.t));
     });
     if (!W.length) list.append(h('p.muted', { style: 'padding:10px' }, 'No words yet. Paste the lyrics or search for them online.'));
-    card.append(list);
-    return card;
+    return list;
   };
   let webBox = null;
   const wordCard = () => {
@@ -455,7 +496,7 @@ function editorScreen(id, say) {
   };
   // -- background videos
   const VID = { items: [], busy: [], by: {} };
-  let slot = null, source = 'My videos', chosen = new Set(), clipT = 0, fillWhen = null, found = { Pixabay: {}, Coverr: {}, TikTok: {} }, okayed = false, way = 'Hashtag', tagT = 0, tagGrid = null;
+  let slot = null, source = 'My videos', chosen = new Set(), clipT = 0, fillWhen = null, found = { Pixabay: {}, Coverr: {}, TikTok: {} }, okayed = false, way = S.web ? 'Creator' : 'Hashtag', tagT = 0, tagGrid = null;
   const beat = () => 60 / (song.bpm || 120);
   const loadClips = guard(async () => {
     clearTimeout(clipT);
@@ -523,6 +564,7 @@ function editorScreen(id, say) {
   // the Clips tab
   const THEMES = { 'Rainy night': 'rain night street', 'Night walk': 'night city walking', 'VHS party': 'friends party', Winter: 'snow winter', 'City rooftops': 'city night buildings', 'Empty roads': 'empty road driving' };
   const tile = (c, o) => h('div.vt' + (o.on ? '.on' : ''), { 'data-busy': o.busy ? c.key : null }, h('button', { 'aria-pressed': o.on == null ? null : String(!!o.on), onclick: o.go, disabled: !!o.busy, title: c.name }, h('span.pic', o.pic ? h('img', { src: o.pic, alt: '', loading: 'lazy' }) : '', c.dur ? h('span.len', `${Math.round(c.dur)}s`) : '', o.mark ? h('b.mark', o.mark) : ''), h('span.cut', c.name), h('small.cut', c.from || '')), o.busy && h('div.bar', h('i', { style: `width:${(c.pct || 0) * 100}%` })), o.extra || '');
+  const toFill = () => PHONE.matches && slot == null && chosen.size > 0 && h('button.go.sticky', { onclick: () => { subNow.Clips = 'In the video'; draw(); } }, `Use ${many(chosen.size, 'video')}`);
   const useClip = (id) => { if (slot != null) return setClip({ id, off: 0 }); chosen.has(id) ? chosen.delete(id) : chosen.add(id); draw(); };
   const addFiles = guard(async (files) => { for (const f of files) { toast(`Reading ${f.name}`); const c = await api('clips/file?' + new URLSearchParams({ name: f.name }), f); if (gone) return; chosen.add(c.id); await loadClips(); toast(`${c.name} is added.`); } draw(); });
   /** Follows the hashtag page in the TikTok window. Only the grid is drawn again, so typing goes on undisturbed. */
@@ -546,9 +588,9 @@ function editorScreen(id, say) {
     const busyTiles = wait.filter((b) => !b.error).map((b) => tile(b, { busy: true })), failed = wait.filter((b) => b.error).map((b) => h('p.note', `${b.name}: ${b.error}`));
     if (source === 'My videos') {
       const file = h('input', { type: 'file', accept: 'video/*,.mkv', multiple: true, style: 'display:none', onchange: (e) => { const l = [...e.target.files]; e.target.value = ''; addFiles(l); } });
-      box.append(file, h('div.row', h('button.strong', { onclick: () => file.click() }, 'Add files from my PC'), VID.items.length > 0 && h('span.muted', many(VID.items.length, 'video'))), ...failed);
+      box.append(file, h('div.row', h('button.strong', { onclick: () => file.click() }, S.web ? 'Add videos' : 'Add files from my PC'), VID.items.length > 0 && h('span.muted', many(VID.items.length, 'video'))), ...failed);
       if (!VID.items.length && !busyTiles.length) box.append(h('p.muted', 'No videos yet. Add your own, or look for some with the buttons above.'));
-      else box.append(h('div.vids', busyTiles, VID.items.map((c) => tile(c, { on: slot != null ? V.clips[slot]?.id === c.id : chosen.has(c.id), pic: `/api/clips/item/${c.id}/thumb`, go: () => useClip(c.id), extra: h('button.x', { 'aria-label': `Delete the video ${c.name}`, title: 'Delete this video', onclick: () => ask(`Delete "${c.name}"?`, 'It disappears from every song that uses it. You can\'t undo this. Your own original file stays where it is.', 'Delete', guard(async () => { await api('clips/item/' + c.id, undefined, 'DELETE'); chosen.delete(c.id); if (V.clips.some((q) => q.id === c.id) || V.footage === c.id) edit(() => { V.clips = V.clips.filter((q) => q.id !== c.id); if (V.footage === c.id) V.footage = null; slot = null; }); await loadClips(); draw(); })) }, '×') }))));
+      else box.append(toFill() || '', h('div.vids', busyTiles, VID.items.map((c) => tile(c, { on: slot != null ? V.clips[slot]?.id === c.id : chosen.has(c.id), pic: `/api/clips/item/${c.id}/thumb`, go: () => useClip(c.id), extra: h('button.x', { 'aria-label': `Delete the video ${c.name}`, title: 'Delete this video', onclick: () => ask(`Delete "${c.name}"?`, 'It disappears from every song that uses it. You can\'t undo this. Your own original file stays where it is.', 'Delete', guard(async () => { await api('clips/item/' + c.id, undefined, 'DELETE'); chosen.delete(c.id); if (V.clips.some((q) => q.id === c.id) || V.footage === c.id) edit(() => { V.clips = V.clips.filter((q) => q.id !== c.id); if (V.footage === c.id) V.footage = null; slot = null; }); await loadClips(); draw(); })) }, '×') }))));
       return box;
     }
     const F = found[source], site = source.toLowerCase(), done = (k) => VID.items.find((c) => c.key === k), working = (k) => VID.busy.some((b) => b.key === k && !b.error);
@@ -560,7 +602,7 @@ function editorScreen(id, say) {
       const allowed = (f) => okayed ? f() : toast('First tick the box: only use videos of creators who allow it.');
       const gate = (e) => { if (!okayed && !e.target.closest('.on') && !e.target.closest('button')?.querySelector('.mark')) { e.stopPropagation(); allowed(() => {}); } };
       const line = (label, placeholder, value, button, go) => { const i = h('input', { type: 'text', value: value || '', placeholder, spellcheck: false, 'aria-label': label, onkeydown: (e) => { if (e.key === 'Enter') go(i.value.trim() || i.focus()); } }); return h('div.row', h('div.grow', i), h('button.strong', { onclick: () => go(i.value.trim() || i.focus()), disabled: F.wait }, F.wait ? 'Looking' : button)); };
-      box.append(pills(['Hashtag', 'Creator', 'Links'], way, (v) => { way = v; F.hits = []; draw(); }), h('label.c', h('input', { type: 'checkbox', checked: okayed, onchange: (e) => { okayed = e.target.checked; } }), 'The creators of these videos allow others to use them'), ...failed);
+      box.append(pills(S.web ? ['Creator', 'Links'] : ['Hashtag', 'Creator', 'Links'], way, (v) => { way = v; F.hits = []; draw(); }), h('label.c', h('input', { type: 'checkbox', checked: okayed, onchange: (e) => { okayed = e.target.checked; } }), 'The creators of these videos allow others to use them'), ...failed);
       if (way === 'Hashtag') {
         const say = guard(async (what) => { await api('clips/hashtag', { do: what }); if (what === 'more') F.moreAt = Date.now(); watchTag(); });
         tagGrid = h('div.stack'); tagGrid.addEventListener('click', gate, true);
@@ -615,7 +657,7 @@ function editorScreen(id, say) {
     const kids = V.footage ? [h('p', `"${VID.by[V.footage]?.name || 'Your video'}" plays behind the words from start to end.`), h('div', h('button', { onclick: () => edit(() => { V.footage = null; }) }, 'Use clips instead'))] : [field('Switch every', h('div.row', pills([1, 2, 4, 8, 16], every, (n) => edit(() => { V.every = n; if (order.length) fillWith(order); })), h('span.muted', every === 1 ? 'beat' : 'beats')))];
     if (ids.length) kids.push(h('div', h('button.go', { onclick: () => { edit(() => fillWith(ids)); chosen.clear(); draw(); } }, `Fill the video with ${ids.length === 1 ? 'this video' : `these ${ids.length}`}`)), ids.length === 1 && h('div', h('button', { onclick: () => { edit(() => { V.footage = ids[0]; V.clips = []; slot = null; }); chosen.clear(); draw(); } }, 'Play it once from start to end')));
     else if (!V.clips.length && !V.footage) kids.push(h('p.muted', 'Click the videos you want, then fill the video with them.'));
-    if (V.clips.length) kids.push(h('p.muted', 'Click a clip on the timeline to change it. Drag its edge to make it longer.'), h('div', h('button.warn', { onclick: () => edit(() => { V.clips = []; slot = null; }) }, 'Remove all clips')));
+    if (V.clips.length) kids.push(h('p.muted', 'Pick a clip on the timeline to change it. Drag its edge to make it longer.'), h('div', h('button.warn', { onclick: () => edit(() => { V.clips = []; slot = null; }) }, 'Remove all clips')));
     return card('In your video', ...kids);
   };
   const CUTS = { Cut: 'Switches straight to the next clip', Fade: 'One clip melts into the next', Black: 'Goes dark, then the next clip lights up', Slide: 'The next clip pushes the old one away', Zoom: 'Rushes into the next clip', Blur: 'Goes out of focus and back' };
@@ -734,7 +776,7 @@ function editorScreen(id, say) {
       if (tapping) return;
       c.setPointerCapture(e.pointerId);
       const cs = clipSpot(px, py);
-      if (cs) { const q = segs[cs.i]; grab = { clip: q.k, edge: cs.edge, x: px, b: V.clips[q.k].b, before: snap(), moved: false }; if (slot !== q.k || tab !== 'Clips') { slot = q.k; tab = 'Clips'; } if (!cs.edge) { stopAt = null; demo = null; A.currentTime = clamp(left + px / zoom, 0, song.duration); } draw(); return; }
+      if (cs) { const q = segs[cs.i]; grab = { clip: q.k, edge: cs.edge, x: px, b: V.clips[q.k].b, before: snap(), moved: false }; if (slot !== q.k || tab !== 'Clips') { slot = q.k; tab = 'Clips'; subNow.Clips = 'In the video'; } if (!cs.edge) { stopAt = null; demo = null; A.currentTime = clamp(left + px / zoom, 0, song.duration); } draw(); return; }
       grab = s && !busyJob ? { ...s, x: px, before: snap(), s: W[s.i].s, e: W[s.i].e, moved: false, last: 0 } : { seek: true };
       if (s) { sel = s.i; draw(); } else if (!s) { stopAt = null; A.currentTime = clamp(left + px / zoom, 0, song.duration); }
     };
@@ -762,6 +804,7 @@ function editorScreen(id, say) {
   const css = (k) => getComputedStyle(document.documentElement).getPropertyValue(k);
   let colours = null, tint = '';
   const drawTime = (t) => {
+    if (!el.canvas.isConnected) return;
     const c = el.canvas, v = view(), dpr = devicePixelRatio || 1;
     if (c.width !== Math.round(v.w * dpr) || c.height !== Math.round(v.h * dpr)) { c.width = Math.round(v.w * dpr); c.height = Math.round(v.h * dpr); }
     if (tint !== S.settings.tint) { tint = S.settings.tint; colours = Object.fromEntries(['well', 'word', 'wave', 'edge', 'ink', 'bg', 'live', 'muted', 'raise'].map((k) => [k, css('--' + k)])); }
@@ -836,6 +879,31 @@ function editorScreen(id, say) {
   const nudgeText = (e) => { const v = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (!v) return; e.preventDefault(); slide(() => tweak({ x: clamp(+(K.x + v[0] * 0.01).toFixed(4), -0.45, 0.45), y: clamp(+(K.y + v[1] * 0.01).toFixed(4), -0.6, 0.6) }), 'nudge'); };
 
   // -- saving the video
+  const sizeOf = (o) => { const a = o.res, tall = V.shape === 'Tall'; return [a, tall ? Math.round((a * 16) / 9 / 2) * 2 : a]; };
+  /** Draws every picture and sends it to the program. Gives back where the file is. */
+  const record = async (o, say, stopped) => {
+    const [w, hh] = sizeOf(o), [a, b] = part(), n = Math.max(1, Math.round((b - a) * o.fps)), mode = o.kind === 'Full video' ? 'full' : o.back === 'Green' ? 'green' : 'alpha';
+    const c = document.createElement('canvas'); c.width = w; c.height = hh;
+    const x = c.getContext('2d', { willReadFrequently: true }), t0 = performance.now(), p = project(), feed = mode === 'full' && segs.length ? frameFeed(w, hh, o.fps, a, b) : null; if (feed) p.media = feed.get;
+    try {
+      await api(`songs/${id}/export`, { w, h: hh, fps: o.fps, start: a, end: b, kind: mode });
+      let sent = Promise.resolve();
+      for (let k = 0; k < n; k++) {
+        if (stopped()) throw null;
+        if (feed) await feed.ready(k);
+        Render.draw(x, w, hh, a + k / o.fps, p, mode);
+        const data = x.getImageData(0, 0, w, hh).data;
+        await sent; // the next picture is drawn while this one is on its way
+        sent = api('export/frame', new Blob([data])); sent.catch(() => {});
+        if (k % 5 === 0) { const s = ((performance.now() - t0) / 1000 / (k + 1)) * (n - k); say(k / n, `${Math.floor((k / n) * 100)}%${k > 15 ? `, about ${s > 90 ? Math.round(s / 60) + ' minutes' : Math.max(1, Math.round(s)) + ' seconds'} left` : ''}`); await new Promise((q) => setTimeout(q)); }
+      }
+      await sent; say(1, 'Finishing the file');
+      return await api('export/done', {});
+    } catch (e) {
+      await api('export', undefined, 'DELETE').catch(() => {});
+      throw e;
+    } finally { feed?.close(); }
+  };
   const exportDialog = () => {
     if (!W.length) return toast('Add some words first.');
     A.pause(); demo = null;
@@ -843,41 +911,24 @@ function editorScreen(id, say) {
     let busy = false, stop = false;
     const box = h('div.col', { style: 'gap:16px' });
     const row = (name, list, k) => h('div.col', { style: 'gap:6px' }, h('span.muted', name), pills(list, o[k], (v) => { o[k] = v; setting('save', o); form(); }));
-    const size = () => { const a = o.res, tall = V.shape === 'Tall'; return [a, tall ? Math.round((a * 16) / 9 / 2) * 2 : a]; };
+    const size = () => sizeOf(o);
     const form = () => {
       const [w, hh] = size(), [a, b] = part(), text = o.kind === 'Text only';
       box.replaceChildren(row('What to save', ['Full video', 'Text only'], 'kind'), text && row('Behind the text', ['Transparent', 'Green'], 'back') || '', row('Resolution', [[720, '720p'], [1080, '1080p'], [1440, '1440p'], [2160, '4K']], 'res'), row('Frames per second', [24, 30, 60], 'fps'),
         h('p.num', `${w} × ${hh}, ${o.fps} frames per second, ${(b - a).toFixed(1)} seconds`),
-        h('p.muted', text ? (o.back === 'Transparent' ? 'Words only, no sound. Lay it over any video in your editing program.' : 'For programs that show black instead of see-through. Remove the green there.') : o.res === 1080 ? 'A good choice for TikTok.' : o.res > 1080 ? 'Takes longer to save and makes a bigger file.' : 'Quick to save, good for a test.'),
-        h('div.row', S.saver ? h('button.go', { onclick: save }, text && o.back === 'Transparent' ? 'Save MOV' : 'Save MP4') : h('button.go', { onclick: fetchSaver }, `Download the video saver, ${gb(S.sizes.video)}`), h('button', { onclick: () => d.close() }, 'Close')), !S.saver && h('p.muted', 'You need this once. After that, saving works offline.') || '');
+        h('p.muted', text ? (o.back === 'Transparent' ? 'Words only, no sound. Lay it over any video in your editing program.' : 'For programs that show black instead of see-through. Remove the green there.') : o.res === 1080 ? 'A good choice for TikTok.' : o.res > 1080 ? (S.web ? 'This can take hours on a homelab.' : 'Takes longer to save and makes a bigger file.') : 'Quick to save, good for a test.'),
+        h('div.row', S.saver ? h('button.go', { onclick: save }, S.web ? 'Make the video' : text && o.back === 'Transparent' ? 'Save MOV' : 'Save MP4') : h('button.go', { onclick: fetchSaver }, `Download the video saver, ${gb(S.sizes.video)}`), h('button', { onclick: () => d.close() }, 'Close')), !S.saver && h('p.muted', 'You need this once. After that, saving works offline.') || '');
     };
     const wait = (title) => { const n = h('p.num', 'Starting'), i = h('i'); box.replaceChildren(h('b', title), h('div.bar', i), n, h('div.row', h('button', { onclick: () => { stop = true; } }, 'Cancel'))); return (f, txt) => { i.style.width = f * 100 + '%'; n.textContent = txt; }; };
     const fetchSaver = guard(async () => { busy = true; const say = wait('Downloading the video saver'); try { await getSaver(say, () => stop || gone); } finally { busy = false; stop = false; if (box.isConnected) form(); } });
     const save = guard(async () => {
-      const [w, hh] = size(), [a, b] = part(), n = Math.max(1, Math.round((b - a) * o.fps)), mode = o.kind === 'Full video' ? 'full' : o.back === 'Green' ? 'green' : 'alpha', say = wait('Saving your video');
       busy = true; await flush();
-      const c = document.createElement('canvas'); c.width = w; c.height = hh;
-      const x = c.getContext('2d', { willReadFrequently: true }), t0 = performance.now(), p = project(), feed = mode === 'full' && segs.length ? frameFeed(w, hh, o.fps, a, b) : null; if (feed) p.media = feed.get;
+      if (S.web) { busy = false; await api(`songs/${id}/make`, o); d.close(); return videosDialog(); }
       try {
-        await api(`songs/${id}/export`, { w, h: hh, fps: o.fps, start: a, end: b, kind: mode });
-        let sent = Promise.resolve();
-        for (let k = 0; k < n; k++) {
-          if (stop || gone) throw null;
-          if (feed) await feed.ready(k);
-          Render.draw(x, w, hh, a + k / o.fps, p, mode);
-          const data = x.getImageData(0, 0, w, hh).data;
-          await sent; // the next picture is drawn while this one is on its way
-          sent = api('export/frame', new Blob([data])); sent.catch(() => {});
-          if (k % 5 === 0) { const s = ((performance.now() - t0) / 1000 / (k + 1)) * (n - k); say(k / n, `${Math.floor((k / n) * 100)}%${k > 15 ? `, about ${s > 90 ? Math.round(s / 60) + ' minutes' : Math.max(1, Math.round(s)) + ' seconds'} left` : ''}`); await new Promise((q) => setTimeout(q)); }
-        }
-        await sent; say(1, 'Finishing the file');
-        const f = await api('export/done', {});
+        const f = await record(o, wait('Saving your video'), () => stop || gone);
         busy = false;
         box.replaceChildren(h('b', 'Your video is saved.'), h('p', { style: 'overflow-wrap:anywhere;user-select:text' }, f.path), h('div.row', h('button.go', { onclick: () => api('show-video', {}).catch(toast) }, 'Open the folder'), h('button', { onclick: () => d.close() }, 'Close')));
-        feed?.close();
       } catch (e) {
-        feed?.close();
-        await api('export', undefined, 'DELETE').catch(() => {});
         busy = false; if (box.isConnected) form(); stop = false;
         if (e) throw e; else if (!gone) toast('Stopped. No video was saved.');
       }
@@ -893,7 +944,9 @@ function editorScreen(id, say) {
     if (!A.paused && V.trim && stopAt == null && t >= V.trim[1]) { A.pause(); A.currentTime = V.trim[1]; }
     if (stopAt != null && t >= stopAt) { A.pause(); stopAt = null; }
     if (!A.paused) { const w = view().w; follow = true; if (t > left + (w * 0.8) / zoom || t < left) left = clampLeft(t - (w * 0.2) / zoom, w); }
-    drawStage(t); drawTime(t);
+    // Before the song has played, the phone shows the first words instead of an empty picture.
+    const rest = PHONE.matches && !demo && !tapping && A.paused && t < 0.02 && pl?.list[0];
+    drawStage(rest ? Math.max(0, rest.to - 0.05) : t); drawTime(t);
     if (document.activeElement !== el.seek || !A.paused) el.seek.value = t;
     const [pa, pb] = part(), c = `${mmss(t)}.${Math.floor((t % 1) * 10)} / ${V.trim ? `${(pb - pa).toFixed(1)}s video` : mmss(song.duration)}`; if (el.clock.textContent !== c) el.clock.textContent = c;
   };
@@ -919,7 +972,8 @@ function editorScreen(id, say) {
   window.addEventListener('pagehide', flush);
   me.leave = () => { gone = true; clearTimeout(clipT); clearTimeout(tagT); if (found.TikTok.tag?.open) api('clips/hashtag', { do: 'close' }).catch(() => {}); vids.forEach((v) => { v.pause(); v.removeAttribute('src'); }); vids.clear(); cancelAnimationFrame(raf); clearTimeout(jobT); flush(); A.pause(); A.onerror = null; A.removeAttribute('src'); A.load(); window.removeEventListener('keydown', keys); window.removeEventListener('keyup', keyup); window.removeEventListener('pagehide', flush); };
 
-  guard(async () => {
+  me.record = record;
+  me.ready = guard(async () => {
     try { [song, peaks] = await Promise.all([api('songs/' + id), api(`songs/${id}/peaks`)]); } catch (e) { show(songsScreen); throw e; }
     if (screen !== me) return;
     W = song.words || []; ui = { ...ui, ...(song.ui || {}) };
@@ -927,11 +981,42 @@ function editorScreen(id, say) {
     if (!song.view && ui.max) V.looks['brat style'] = { ...Render.LOOKS['brat style'], max: ui.max, lines: ui.lines || 3 };
     delete ui.max; delete ui.lines; song.bpm = +song.bpm || 120; song.offset = +song.offset || 0;
     A.src = `/api/songs/${id}/audio`; A.volume = clamp(S.settings.volume ?? 0.8, 0, 1); A.preservesPitch = true;
-    build(); draw(); loop(); loadClips();
+    build(); draw(); loop(); await loadClips();
     if (say) toast(say);
     if ((await api('job')).running) watch();
   })();
   return me;
+}
+
+// ---------- on the homelab
+/** The homelab opens this page itself, in a hidden browser, to make a video. */
+async function makeVideo(id, o, turn) {
+  const tell = (v) => api('make', { id: turn, ...v }).catch(() => {});
+  let at = 0;
+  try {
+    const me = screen = editorScreen(id);
+    await me.ready;
+    const f = await me.record({ res: 1080, fps: 30, kind: 'Full video', back: 'Transparent', ...o }, (pct, note) => { if (Date.now() - at > 400 || pct === 1) { at = Date.now(); tell({ pct, note }); } }, () => false);
+    await tell({ file: f.file });
+  } catch (e) { await tell({ error: e?.message || 'Making the video stopped early.' }); }
+}
+/** The video that is being made, and the ones that are done. */
+function videosDialog() {
+  let timer, all = [], kept = null;
+  const top = h('div.col'), list = h('div.col'), d = dialog('Saved videos', [top, list, h('div', h('button', { onclick: () => d.close() }, 'Close'))]);
+  const link = (n, keep) => `/api/videos/${encodeURIComponent(n)}${keep ? '?keep' : ''}`;
+  /** Phones only put a video in Photos through the share menu, and only on an https address. */
+  const share = async (n) => {
+    if (!navigator.canShare) { const a = h('a', { href: link(n, true), download: n }); document.body.append(a); a.click(); a.remove(); return; }
+    if (kept?.name !== n) { toast('Getting the video. Tap once more when it is here.'); kept = { name: n, file: null }; const b = await (await fetch(link(n))).blob(); kept = { name: n, file: new File([b], n, { type: b.type || 'video/mp4' }) }; toast('Ready. Tap "Save" again.'); return; }
+    if (kept.file && navigator.canShare({ files: [kept.file] })) await navigator.share({ files: [kept.file] }).catch((e) => { if (e.name !== 'AbortError') throw e; });
+  };
+  const draw = (m) => {
+    top.replaceChildren(...(m.running ? [h('b', `Making "${m.name}"`), h('div.bar', h('i', { style: `width:${m.pct * 100}%` })), h('p.num', m.note), h('p.muted', 'You can close this page. Your homelab goes on.'), h('div', h('button', { onclick: guard(async () => { await api('make', undefined, 'DELETE'); tick(); }) }, 'Cancel'))] : m.error ? [h('p.note', m.error)] : []));
+    list.replaceChildren(...(all.length ? all.map((v) => h('div.video', h('a.grow', { href: link(v.name), target: '_blank', rel: 'noopener' }, h('b.cut', v.name), h('small.muted', `${gb(v.size)}, ${new Date(v.when * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`)), h('button.strong', { onclick: guard(() => share(v.name)) }, 'Save'), h('button.plain', { 'aria-label': `Delete ${v.name}`, onclick: () => ask(`Delete "${v.name}"?`, "You can't undo this. The song stays.", 'Delete', guard(async () => { await api('videos/' + encodeURIComponent(v.name), undefined, 'DELETE'); videosDialog(); })) }, '×'))) : m.running ? [] : [h('p.muted', 'No videos yet. Open a song and press Export.')]));
+  };
+  const tick = guard(async () => { clearTimeout(timer); const [m, v] = await Promise.all([api('make'), api('videos')]); if (!d.box.isConnected) return; all = v; draw(m); if (m.running) timer = setTimeout(tick, 1000); });
+  tick();
 }
 
 // ---------- start
@@ -940,5 +1025,8 @@ const hasNarrow = () => { const c = document.createElement('canvas').getContext(
 (async () => {
   try { await Promise.all([...['Arimo', 'Anton', "'Courier Prime'", '500 40px Archivo', '600 40px Archivo', '700 40px Archivo'].map((f) => document.fonts.load(f.includes('px') ? f : `40px ${f}`)), refresh()]); } catch (e) { $('#app').replaceChildren(h('p', { style: 'padding:40px' }, `The program could not start: ${e.message}`)); return; }
   narrow = hasNarrow(); document.documentElement.classList.toggle('nonarrow', !narrow);
+  const ask = new URLSearchParams(location.search);
+  if (S.web && ask.has('make')) return makeVideo(ask.get('make'), JSON.parse(ask.get('o')), +ask.get('id'));
   show(S.ready ? songsScreen : () => setupScreen(true));
+  PHONE.addEventListener('change', () => { if (again) show(again); });
 })();

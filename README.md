@@ -20,3 +20,12 @@ Space: play or pause. Left and right: previous and next word. Comma and dot: mov
 
 ## What it is built on
 whisper.cpp (listening), Kim_Vocal_2 by the UVR community (vocal splitting), Omnilingual ASR by Meta (word timing), ONNX Runtime with DirectML, LRCLIB (lyrics), Pixabay and Coverr (videos, with your own free key), yt-dlp (TikTok videos), FFmpeg by the FFmpeg project, build by gyan.dev, GPL (saving videos), Archivo, Arimo, Anton and Courier Prime (fonts, SIL Open Font License, see `licenses`).
+
+## On your homelab
+Subtok also runs as a website for your phone, in Docker. Use it at home or through a private network such as Tailscale. Don't open it to the internet.
+
+1. Copy [`compose.yaml`](compose.yaml) to your server and change the code in it.
+2. Run `docker compose up -d`. The first time takes a while: it builds the program.
+3. Open `http://your-server:47831` on your phone, type your code and pick the "Quick" speech model.
+
+Songs, models and videos are in the volume `subtok`. To update: `docker compose build --pull --no-cache && docker compose up -d`. For saving straight to Photos on an iPhone, the address has to start with https, for example with `tailscale serve --bg 47831`.

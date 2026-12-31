@@ -1,0 +1,40 @@
+name: Homelab
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: homelab-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  phone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build it like the homelab does
+        run: docker build -t subtok .
+      - name: Start it
+        run: |
+          sed -i 's/change-this-code/testcode1/; s/^    build:.*$//' compose.yaml
+          docker compose up -d && sleep 4 && docker compose logs && docker images subtok
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install playwright soundfile
+      - name: Use it like someone on a phone
+        run: python tests/phone.py http://127.0.0.1:47831 testcode1 shots
+      - name: The songs are still there after a restart
+        run: |
+          docker compose down && docker compose up -d && sleep 4
+          curl -s -c j -H 'x-lyric: 1' -H 'content-type: application/json' -d '{"code":"testcode1"}' http://127.0.0.1:47831/api/connect
+          curl -s -b j http://127.0.0.1:47831/api/state | python3 -c "import json,sys; s=json.load(sys.stdin); print('songs', len(s['songs']), 'ready', s['ready']); assert len(s['songs']) == 1 and s['ready']"
+      - if: always()
+        run: docker compose logs | tail -30; docker exec subtok cat /data/log.txt 2>/dev/null || true

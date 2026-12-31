@@ -136,7 +136,7 @@ ol{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:5px}
 .pills .wfx{display:flex;align-items:center;gap:7px}
 .styles{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:8px}
 .styles>div{position:relative}
-.styles button.st{width:100%;height:auto;padding:0 0 8px;background:var(--raise);overflow:hidden;font-size:14px;line-height:1.3}
+.styles button.st{width:100%;height:auto!important;padding:0 0 8px;background:var(--raise);overflow:hidden;font-size:14px;line-height:1.3}
 .styles button.st canvas{display:block;width:100%;aspect-ratio:3/2;margin-bottom:7px}
 .styles button.st[aria-pressed=true]{outline:2px solid #f2b35b}
 .styles .x{position:absolute;right:4px;top:4px;width:30px;height:30px;padding:0;background:#000a;color:#fff;font-size:17px}
@@ -168,3 +168,62 @@ ol{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:5px}
 @media (max-width:1180px),(max-height:760px){.side button:not(.w):not(.hit){height:38px}.side .step button{width:38px}.time{height:172px}}
 @media (max-width:1180px){.side .row button{padding:0 10px}.head h1{max-width:180px}.hide{display:none}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* connecting a device */
+.connect{min-height:100%;max-width:420px;margin:0 auto;padding:24px 20px;display:flex;flex-direction:column;justify-content:center;gap:18px}
+.connect h1{font-stretch:70%;font-weight:400;font-size:54px;line-height:.95;letter-spacing:-.02em}
+.connect input[type=text]{height:60px;font-size:26px;letter-spacing:.12em}
+.connect .go{height:54px}.connect [role=alert]{min-height:24px;color:#ffc27a}
+.video{display:flex;align-items:center;gap:8px;min-height:52px}
+.video a{color:var(--ink);text-decoration:none;min-width:0}.video b,.video small{display:block}
+
+/* the phone */
+.phone #app{height:100dvh}
+.phone .songs{padding:max(26px,env(safe-area-inset-top)) 16px 24px}
+.phone .songs h1{font-size:58px;line-height:.95}
+.phone .top .row{width:100%}.phone .top input[type=text]{width:100%!important;order:3}
+.phone .grid{grid-template-columns:1fr 1fr;gap:18px 14px}
+.phone .steps{display:flex;flex-direction:column;gap:14px}
+.phone input[type=text],.phone input[type=number],.phone textarea,.phone select{font-size:16px}
+.phone .veil{align-items:flex-end;padding:0}
+.phone .dialog{width:100%;max-width:none;max-height:90dvh;border-radius:18px 18px 0 0;padding:20px 18px max(24px,env(safe-area-inset-bottom))}
+.phone #toast{left:16px;right:16px;bottom:calc(84px + env(safe-area-inset-bottom));transform:none;max-width:none}
+.ph{display:flex;flex-direction:column;height:100%}
+.ic{flex:none;display:flex;align-items:center;justify-content:center;width:46px;height:46px;padding:0;background:transparent}
+.ph-head{flex:none;display:flex;align-items:center;padding:max(6px,env(safe-area-inset-top)) 12px 6px 2px}
+.ph-head .name{flex:1 1 0;min-width:0;height:46px;padding:0;color:var(--ink);text-align:left;line-height:1.25}
+.ph-head .name b,.ph-head .name small{display:block}.ph-head .name small{font-size:13px;color:var(--muted)}
+.ph-head .go{height:42px;margin-left:4px;padding:0 16px}.ph-head .ic{width:42px}
+.ph .view{position:relative;flex:1 1 0;min-height:0;container-type:size;display:flex;align-items:center;justify-content:center;padding:0;background:var(--well)}
+.ph .stage{width:min(100cqw,calc(100cqh * var(--ar,1)));height:auto;max-width:none;max-height:none;aspect-ratio:var(--ar,1);touch-action:none}
+.ph .full{position:absolute;right:10px;bottom:10px;border-radius:50%;background:#000a}
+.ph-play{flex:none;display:flex;align-items:center;gap:10px;padding:0 16px 0 4px}
+.ph-play input{height:46px}.ph-play .num{min-width:0!important;font-size:14px}
+.ph-play .mark{display:none;height:40px;padding:0 12px;font-size:14px;font-weight:600}.ph-play .mark[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.subs{flex:none;display:flex;padding:0 8px;border-top:1px solid var(--panel);overflow-x:auto;scrollbar-width:none}
+.subs button{flex:1 0 auto;height:46px;padding:0 10px;border-radius:0;background:transparent;color:var(--muted);font-weight:600}
+.subs button[aria-pressed=true]{color:var(--ink);box-shadow:inset 0 -3px 0 #f2b35b}
+.ph .side{flex:none;display:flex;flex-direction:column;gap:14px;width:auto;height:clamp(180px,31dvh,300px);padding:12px 16px;overflow-y:auto;overscroll-behavior:contain}
+.ph .side>.card{flex:none;overflow:visible;padding:0;background:transparent}
+.ph .side>.card>h2:first-child{display:none}
+.ph .side button:not(.w):not(.hit):not(.st):not(.sw){min-height:44px}
+.ph .side .vt>button:first-child,.ph .side .dots button{min-height:0}
+.ph .side .vt .x,.ph .styles .x{opacity:1;width:36px;height:36px;min-height:0!important}
+.ph .side .dots button{width:40px;height:40px}
+.ph .list{flex:none!important;max-height:none;overflow:visible;padding:4px}.ph .line{gap:4px}.ph .line time{width:34px;padding-top:12px}
+.ph .list .w{min-height:44px;min-width:44px;font-size:17px}
+.ph .time{height:172px;margin:0 -16px}
+.ph .vids,.ph .styles{grid-template-columns:repeat(3,minmax(0,1fr))}
+.ph .sticky{position:sticky;top:0;z-index:2;box-shadow:0 6px 18px #0008}
+.ph .rail{flex:none;flex-direction:row;gap:0;width:auto;padding:4px 4px max(10px,env(safe-area-inset-bottom));background:var(--well)}
+.ph .rail button{flex:1 1 0;height:54px;font-size:13px;gap:3px}.ph .rail button[aria-pressed=true]{background:transparent}
+.ph.big .ph-head,.ph.big .subs,.ph.big .side,.ph.big .rail{display:none}
+.ph.big .full{bottom:auto;top:max(10px,env(safe-area-inset-top))}
+.ph.big .mark{display:block}.ph.big .ph-play{padding-bottom:max(4px,env(safe-area-inset-bottom))}
+.ph.tapping .side{height:52dvh}.ph.tapping .subs{display:none}.ph.tapping .hit2{height:130px!important}
+@media (orientation:landscape) and (max-height:500px){
+.ph{display:grid;grid-template:auto auto minmax(0,1fr) auto / minmax(0,1fr) minmax(0,1.3fr)}
+.ph .view{grid-area:1/1/4/2}.ph-play{grid-area:4/1/5/2}.ph-head{grid-area:1/2}.subs{grid-area:2/2}.ph .side,.ph.tapping .side{grid-area:3/2;height:auto;min-height:0}.ph .rail{grid-area:4/2;padding:0}
+.ph.big .view{grid-area:1/1/4/3}.ph.big .ph-play{grid-area:4/1/5/3}}
+.ph .side>.card[aria-label=Lyrics]>.row:nth-of-type(2){flex-wrap:nowrap;margin:0 -16px;padding:0 16px;overflow-x:auto;scrollbar-width:none}
+.ph .side>.card[aria-label=Lyrics]>.row:nth-of-type(2) button{flex:none}
