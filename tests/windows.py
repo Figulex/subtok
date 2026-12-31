@@ -76,7 +76,7 @@ def main():
     from playwright.sync_api import sync_playwright
     song = make_song()
     data = OUT / "data ü"
-    env = {**os.environ, "SUBTOK_DATA": str(data), "SUBTOK_DEBUG_PORT": "9333"}
+    env = {**os.environ, "SUBTOK_DATA": str(data), "SUBTOK_DEBUG_PORT": "9333", "SUBTOK_VIDEOS": str(OUT / "videos ü")}
     app = subprocess.Popen([str(EXE)], env=env)
     try:
         with sync_playwright() as p:
@@ -139,6 +139,31 @@ def main():
             page.get_by_role("button", name="Undo", exact=True).click()
             time.sleep(0.8)
             check("delete and undo are saved", less == n - 1 and len(api("songs/" + sid)["words"]) == n)
+
+            fonts = api("fonts")
+            check("installed fonts are found", "Arial" in fonts and len(fonts) > 20, f"{len(fonts)} fonts, Arial Narrow: {'Arial Narrow' in fonts}")
+            for style in ("karaoke", "glitch", "brat style"):
+                page.locator(".rail button", has_text="Style").click()
+                page.locator(".st", has_text=style).first.click()
+                page.evaluate("document.querySelector('#audio').currentTime = 3")
+                time.sleep(0.5)
+                page.screenshot(path=OUT / f"4-{style}.png")
+            page.evaluate("document.querySelector('#audio').currentTime = 6")
+            time.sleep(0.2)
+            page.get_by_role("button", name="End here", exact=True).click()
+            for kind, back, codec in (("Full video", None, b"avc1"), ("Text only", "Transparent", b"ap4h")):
+                t = time.time()
+                page.get_by_role("button", name="Export video", exact=True).click()
+                page.get_by_role("button", name=kind, exact=True).click()
+                if back:
+                    page.get_by_role("button", name=back, exact=True).click()
+                page.locator(".dialog .go").click()
+                page.wait_for_selector("text=Your video is saved.", timeout=400000)
+                f = Path(page.locator(".dialog p").inner_text())
+                d = f.read_bytes() if f.exists() else b""
+                check(f"export: {kind}", codec in d and (back or b"mp4a" in d), f"{f.name}, {len(d) / 1e6:.1f} MB, {time.time() - t:.0f} s for 6 s of video")
+                page.locator(".dialog").get_by_role("button", name="Close").click()
+            page.locator(".rail button", has_text="Lyrics").click()
 
             try:
                 hits = api("search?title=Yesterday&artist=The%20Beatles&duration=125")

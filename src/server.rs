@@ -1,5 +1,5 @@
 //! The little web server behind the window. It only listens on this computer.
-use crate::{app::{self, App, Pick}, audio, beat, lyrics, setup};
+use crate::{app::{self, App, Pick}, audio, beat, export, fonts, lyrics, setup};
 use axum::{
     body::Body,
     extract::{Path as P, Query, Request, State},
@@ -55,6 +55,9 @@ pub fn router(app: Arc<App>, port: u16, raise: Arc<dyn Fn() + Send + Sync>) -> R
         .route("/", text("text/html; charset=utf-8", include_bytes!("../ui/index.html")))
         .route("/app.js", text("text/javascript; charset=utf-8", include_bytes!("../ui/app.js")))
         .route("/app.css", text("text/css; charset=utf-8", include_bytes!("../ui/app.css")))
+        .route("/render.js", text("text/javascript; charset=utf-8", include_bytes!("../ui/render.js")))
+        .route("/anton.woff2", text("font/woff2", include_bytes!("../ui/anton.woff2")))
+        .route("/courier.woff2", text("font/woff2", include_bytes!("../ui/courier.woff2")))
         .route("/archivo.woff2", text("font/woff2", include_bytes!("../ui/archivo.woff2")))
         .route("/arimo.woff2", text("font/woff2", include_bytes!("../ui/arimo.woff2")))
         .route("/api/ping", get(|| async { "subtok" }))
@@ -64,6 +67,12 @@ pub fn router(app: Arc<App>, port: u16, raise: Arc<dyn Fn() + Send + Sync>) -> R
             crate::window::browse(setup::RUNTIME);
             Json(json!({ "link": setup::RUNTIME }))
         }))
+        .route("/api/fonts", get(|| async { Json(json!(tokio::task::spawn_blocking(fonts::list).await.unwrap_or_else(|_| fonts::list()))) }))
+        .route("/api/songs/{id}/export", post(export_start))
+        .route("/api/export/frame", post(export_frame))
+        .route("/api/export/done", post(export_done))
+        .route("/api/export", axum::routing::delete(export_stop))
+        .route("/api/show-video", post(show_video))
         .route("/api/state", get(state))
         .route("/api/settings", post(settings))
         .route("/api/setup", post(start_setup).delete(stop_setup))
@@ -88,7 +97,7 @@ async fn state(State(a): S) -> R<Json<Value>> {
     let v = tokio::task::spawn_blocking(move || {
         json!({
             "songs": b.songs(), "settings": *b.settings.lock().unwrap(), "ready": setup::ready(&b.root, &b.model()),
-            "setup": *b.setup.lock().unwrap(), "sizes": setup::sizes(&b.root), "nvidia": setup::nvidia(), "runtime": setup::runtime(), "folder": b.root.display().to_string(),
+            "setup": *b.setup.lock().unwrap(), "sizes": setup::sizes(&b.root), "nvidia": setup::nvidia(), "runtime": setup::runtime(), "saver": b.root.join(setup::FFMPEG).exists(), "videos": export::folder().display().to_string(), "folder": b.root.display().to_string(),
             "have": { "quick": setup::ready(&b.root, "quick"), "accurate": setup::ready(&b.root, "accurate") },
             "version": env!("CARGO_PKG_VERSION"), "job": *b.job.lock().unwrap(),
         })
@@ -98,7 +107,7 @@ async fn state(State(a): S) -> R<Json<Value>> {
 }
 async fn settings(State(a): S, Json(v): Json<Value>) -> R<Json<Value>> {
     a.change_settings(|s| {
-        for k in ["tint", "gpu", "volume", "lang", "model"] {
+        for k in ["tint", "gpu", "volume", "lang", "model", "styles", "save"] {
             if let Some(x) = v.get(k) {
                 s[k] = x.clone();
             }
@@ -216,6 +225,30 @@ async fn copy(State(a): S, P(id): P<String>) -> R<Json<Value>> {
 }
 async fn peaks(State(a): S, P(id): P<String>) -> R<Json<Value>> {
     Ok(Json(app::load(&a.dir(&id)?.join("peaks.json"))?))
+}
+async fn export_start(State(a): S, P(id): P<String>, Json(v): Json<Value>) -> R<Json<Value>> {
+    export::start(&a, &id, &v)?;
+    Ok(Json(json!({})))
+}
+/// One or more pictures, as plain RGBA, straight on to ffmpeg.
+async fn export_frame(State(a): S, body: Body) -> R<Json<Value>> {
+    let b = axum::body::to_bytes(body, 256 << 20).await?;
+    tokio::task::spawn_blocking(move || export::feed(&a, &b)).await??;
+    Ok(Json(json!({})))
+}
+async fn export_done(State(a): S) -> R<Json<Value>> {
+    let p = tokio::task::spawn_blocking(move || export::finish(&a)).await??;
+    Ok(Json(json!({ "path": p.display().to_string(), "file": p.file_name().map(|f| f.to_string_lossy().to_string()) })))
+}
+async fn export_stop(State(a): S) -> Json<Value> {
+    let _ = tokio::task::spawn_blocking(move || a.export.lock().unwrap().take()).await;
+    Json(json!({}))
+}
+/// Opens the folder with the saved videos.
+async fn show_video() -> Json<Value> {
+    #[cfg(windows)]
+    crate::window::browse(&export::folder().display().to_string());
+    Json(json!({}))
 }
 /// Where the beats fall when the user types another BPM.
 async fn beat_at(State(a): S, P(id): P<String>, Query(q): Q) -> R<Json<Value>> {

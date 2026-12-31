@@ -73,6 +73,8 @@ pub fn open(el: EventLoop<()>, url: &str, app: Arc<App>) -> anyhow::Result<()> {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 app.stop_job.store(true, std::sync::atomic::Ordering::Relaxed);
                 app.stop_setup.store(true, std::sync::atomic::Ordering::Relaxed);
+                // A half-saved video is removed.
+                app.export.lock().unwrap().take();
                 // Give the listening program a moment to stop.
                 window.set_visible(false);
                 for _ in 0..30 {

@@ -45,6 +45,7 @@ pub struct App {
     pub picks: Mutex<HashMap<String, Pick>>,
     pub picked: Condvar,
     pub files: Mutex<()>,
+    pub export: Mutex<Option<crate::export::Export>>,
 }
 
 pub fn now() -> u64 {
@@ -70,7 +71,7 @@ impl App {
                 settings[k] = v;
             }
         }
-        let app = App { root, settings: Mutex::new(settings), setup: Default::default(), stop_setup: Default::default(), job: Default::default(), stop_job: Default::default(), picks: Default::default(), picked: Condvar::new(), files: Mutex::new(()) };
+        let app = App { root, settings: Mutex::new(settings), setup: Default::default(), stop_setup: Default::default(), job: Default::default(), stop_job: Default::default(), picks: Default::default(), picked: Condvar::new(), files: Mutex::new(()), export: Mutex::new(None) };
         app.tidy();
         Ok(Arc::new(app))
     }

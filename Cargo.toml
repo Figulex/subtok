@@ -1,6 +1,6 @@
 [package]
 name = "subtok"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Turns a song into a word-by-word lyric video"
 
@@ -23,6 +23,7 @@ futures-util = "0.3"
 tower-http = { version = "0.7.1", features = ["fs"] }
 ureq = { version = "3.6.1", features = ["platform-verifier", "json"] }
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
+fontdb = { version = "0.24.0", default-features = false, features = ["std", "fs", "memmap"] }
 
 [profile.release]
 opt-level = 3

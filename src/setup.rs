@@ -58,6 +58,7 @@ pub fn model_file(name: &str) -> &'static str {
 }
 pub const LIB: &str = if cfg!(windows) { "engine/onnx/onnxruntime.dll" } else { "engine/onnx/libonnxruntime.so" };
 pub const WHISPER: &str = if cfg!(windows) { "engine/whisper/whisper-cli.exe" } else { "engine/whisper/whisper-cli" };
+pub const FFMPEG: &str = if cfg!(windows) { "engine/ffmpeg/ffmpeg.exe" } else { "engine/ffmpeg/ffmpeg" };
 pub const SPLIT: &str = "engine/models/Kim_Vocal_2.onnx";
 pub const ALIGN: &str = "engine/models/timing.onnx";
 pub const TOKENS: &str = "engine/models/timing.txt";
@@ -122,15 +123,33 @@ pub fn items(model: &str) -> Vec<Item> {
     v
 }
 
+/// What is needed to save videos. It comes along with the models, or alone when it's asked for by the name "video".
+fn saver() -> Vec<Item> {
+    if !cfg!(windows) {
+        return vec![];
+    }
+    vec![Item {
+        name: "Video saver",
+        url: "https://github.com/GyanD/codexffmpeg/releases/download/8.1.1/ffmpeg-8.1.1-essentials_build.zip".into(),
+        size: 109282242,
+        sha: "6f58ce889f59c311410f7d2b18895b33c03456463486f3b1ebc93d97a0f54541",
+        dest: "engine/ffmpeg",
+        check: FFMPEG,
+        pack: Pack::Zip(&["ffmpeg.exe", "LICENSE"]),
+    }]
+}
+
 pub fn missing(root: &Path, model: &str) -> Vec<Item> {
-    items(model).into_iter().filter(|i| !root.join(i.check).exists()).collect()
+    let mut all = if model == "video" { vec![] } else { items(model) };
+    all.extend(saver());
+    all.into_iter().filter(|i| !root.join(i.check).exists()).collect()
 }
 pub fn ready(root: &Path, model: &str) -> bool {
     [model_file(model), LIB, WHISPER, SPLIT, ALIGN, TOKENS].iter().all(|f| root.join(f).exists())
 }
 /// Bytes still to download per quality.
 pub fn sizes(root: &Path) -> serde_json::Value {
-    serde_json::json!({ "quick": missing(root, "quick").iter().map(|i| i.size).sum::<u64>(), "accurate": missing(root, "accurate").iter().map(|i| i.size).sum::<u64>() })
+    serde_json::json!({ "quick": missing(root, "quick").iter().map(|i| i.size).sum::<u64>(), "accurate": missing(root, "accurate").iter().map(|i| i.size).sum::<u64>(), "video": missing(root, "video").iter().map(|i| i.size).sum::<u64>() })
 }
 
 pub fn start(app: Arc<App>, model: String) {
@@ -156,6 +175,7 @@ pub fn start(app: Arc<App>, model: String) {
         let mut s = app.setup.lock().unwrap();
         s.running = false;
         match r {
+            Ok(()) if model == "video" => {}
             Ok(()) => app.change_settings(|v| v["model"] = model.clone().into()),
             Err(e) => s.error = if app.stop_setup.load(Ordering::Relaxed) { None } else { Some(e.to_string()) },
         }

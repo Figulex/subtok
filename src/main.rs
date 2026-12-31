@@ -4,6 +4,8 @@ mod app;
 mod audio;
 mod beat;
 mod engine;
+mod export;
+mod fonts;
 mod lyrics;
 mod server;
 mod setup;
