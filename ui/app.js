@@ -50,7 +50,7 @@ function paint(tint) {
 /** One choice out of a few. Each is a value, or [value, what to show, name for screen readers]. */
 const pills = (list, now, on) => h('div.pills', list.map((o) => { const [v, show, name] = Array.isArray(o) ? o : [o, String(o)]; return h('button', { 'aria-pressed': String(v === now), 'aria-label': name, title: name, onclick: () => on(v) }, show); }));
 const svg = (d, size = 20, box = size, fill = false) => { const n = 'http://www.w3.org/2000/svg', s = document.createElementNS(n, 'svg'), p = document.createElementNS(n, 'path'); s.setAttribute('viewBox', `0 0 ${box} ${box}`); s.setAttribute('width', size); s.setAttribute('height', size); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', d); for (const [k, v] of Object.entries(fill ? { fill: 'currentColor' } : { fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })) p.setAttribute(k, v); s.append(p); return s; };
-const TABS = { Lyrics: 'M4 6h16M4 12h11M4 18h7', Style: 'M5 19l7-15 7 15M7.6 14h8.8', Effects: 'M11 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM19 17v4M17 19h4', Video: 'M4 7h8M18 7h2M4 17h2M12 17h8M15 4.5v5M9 14.5v5' };
+const TABS = { Lyrics: 'M4 6h16M4 12h11M4 18h7', Style: 'M5 19l7-15 7 15M7.6 14h8.8', Effects: 'M11 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM19 17v4M17 19h4', Clips: 'M4 5h16v14H4zM8 5v14M16 5v14M4 12h16', Video: 'M4 7h8M18 7h2M4 17h2M12 17h8M15 4.5v5M9 14.5v5' };
 const FX = { Flicker: 'Strobes on and off very fast', Stretch: 'Pulls taller and taller', Shake: 'Trembles in place', Grow: 'Slowly gets bigger' };
 const ICON = { Colour: ['M6 2a4 4 0 100 8 4 4 0 000-8z', true], Size: ['M1.5 10.5L6 1.5l4.5 9M3 7.5h6'], Flicker: ['M7 1L2.5 6.8h3L5 11l4.5-5.8h-3z', true], Stretch: ['M6 1v10M3.5 3.5L6 1l2.5 2.5M3.5 8.5L6 11l2.5-2.5'], Shake: ['M1 6l2-3.5 2 7 2-7 2 7L11 6'], Grow: ['M7.5 1H11v3.5M11 1L7 5M4.5 11H1V7.5M1 11l4-4'] };
 const dressed = (w) => !!w.c || (w.z || 1) !== 1 || Object.values(w.fx || {}).some(Boolean);
@@ -139,6 +139,7 @@ const runtimeNote = () => S.runtime === false && h('div.note.row', { style: 'mar
 
 // ---------- my songs
 function songsScreen() {
+  const extra = {};
   let find = '', timer, menu = null, asked = null, drag = 0, song = null;
   const grid = h('div'), busy = h('div'), bars = [];
   const file = h('input', { type: 'file', accept: 'audio/*,video/mp4,video/quicktime,.mp3,.wav,.flac,.m4a,.ogg,.mkv', style: 'display:none', onchange: (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) add(f); } });
@@ -150,9 +151,17 @@ function songsScreen() {
     try { song = await api('import?' + new URLSearchParams({ name: f.name, lang: S.settings.lang || 'auto' }), f); }
     catch (e) { busy.replaceChildren(); throw e; }
     asked = song.id;
-    chooseLyrics(song);
+    // A video also becomes the background.
+    if (/\.(mp4|mov|mkv|webm|avi|m4v)$/i.test(f.name) || f.type.startsWith('video/')) { if (S.saver) { const id = song.id; extra[id] = { ...extra[id], video: api('clips/file?' + new URLSearchParams({ name: f.name }), f).catch(() => null) }; } else toast('The sound is used now. To use the picture too, download the video saver in the Clips tab and add the file there.'); }
+    song.twin ? sameSong(song) : chooseLyrics(song);
     tick();
   });
+  /** This sound is in a song that was edited before. */
+  function sameSong(s) {
+    const box = (t, k) => { const i = h('input', { type: 'checkbox', checked: true }); want[k] = i; return h('label.c', i, t); }, want = {};
+    const go = (use) => { const w = use && want.words.checked, v = use && want.view.checked; asked = s.id; d.close(); if (v) extra[s.id] = { ...extra[s.id], view: s.twin.id }; api(`songs/${s.id}/pick`, w ? { copy: s.twin.id, at: s.twin.at } : {}).catch(toast); if (!w) { s.twin = null; setTimeout(() => chooseLyrics(s), 300); } };
+    const d = dialog('You already edited this song', [h('p', `It sounds the same as "${s.twin.name}". What do you want to bring over?`), box('Lyrics, timing and word effects', 'words'), box('Style, effects and look', 'view'), h('div.row', h('button.go', { onclick: () => go(true) }, 'Bring it over'), h('button', { onclick: () => go(false) }, 'Start fresh'))], { onclose: () => { asked = null; } });
+  }
   function chooseLyrics(s) {
     const pick = (v) => { asked = s.id; d.close(); api(`songs/${s.id}/pick`, v).catch(toast); };
     const own = h('textarea', { 'aria-label': 'Your lyrics', placeholder: 'One line per line' });
@@ -165,7 +174,7 @@ function songsScreen() {
     const names = j.steps.map((s) => s.name).join();
     if (busy.dataset.for !== j.id + j.running + names || !busy.firstChild) {
       busy.dataset.for = j.id + j.running + names; bars.length = 0;
-      busy.replaceChildren(h('section.busy', { 'aria-label': 'Working on a song' }, h('div.row', { style: 'justify-content:space-between' }, h('b', j.title), h('div.row', h('button.go', { style: 'display:none', onclick: () => chooseLyrics(song?.id === j.song ? song : { id: j.song, title: j.title }) }, 'Choose the lyrics'), h('button', { onclick: guard(async () => { await api('job', undefined, 'DELETE'); closeTop?.(); setTimeout(tick, 600); }) }, j.running ? 'Cancel' : 'Close'))),
+      busy.replaceChildren(h('section.busy', { 'aria-label': 'Working on a song' }, h('div.row', { style: 'justify-content:space-between' }, h('b', j.title), h('div.row', h('button.go', { style: 'display:none', onclick: () => (song?.id === j.song && song.twin ? sameSong(song) : chooseLyrics(song?.id === j.song ? song : { id: j.song, title: j.title })) }, 'Choose the lyrics'), h('button', { onclick: guard(async () => { await api('job', undefined, 'DELETE'); closeTop?.(); setTimeout(tick, 600); }) }, j.running ? 'Cancel' : 'Close'))),
         j.error && h('p.note', { style: 'margin-top:14px' }, j.error),
         h('div.steps', j.steps.map((s) => { const n = h('small.muted.num'), b = h('i'); bars.push([n, b]); return h('div', h('div', s.name), n, h('div.bar', b)); }))));
     }
@@ -182,10 +191,19 @@ function songsScreen() {
     if (S.job.running) timer = setTimeout(tick, 400);
     else if (S.job.done && (was || song)) {
       const j = S.job; song = null;
+      const x = extra[j.song]; delete extra[j.song];
+      if (x) await finishUp(j.song, x).catch(toast);
       await api('job', undefined, 'DELETE');
       await refresh();
       show(() => editorScreen(j.song, j.say));
     } else { await refresh(); if (screen === me) { drawBusy(); draw(); } }
+  };
+  /** Puts the look of the other song and the imported video on the new song. */
+  const finishUp = async (id, x) => {
+    const v = x.view ? (await api('songs/' + x.view)).view || {} : {}, view = { ...v, trim: null };
+    const c = await x.video;
+    if (c) { const i = new Image(); i.src = `/api/clips/item/${c.id}/thumb`; await i.decode().catch(() => {}); Object.assign(view, { footage: c.id, clips: [], shape: i.naturalHeight > i.naturalWidth ? 'Tall' : 'Square' }); }
+    await api('songs/' + id, { view });
   };
   const act = (s) => {
     const name = () => { const i = h('input', { type: 'text', value: s.name, maxLength: 120, onkeydown: (e) => e.key === 'Enter' && go() }), go = guard(async () => { if (!i.value.trim()) return i.focus(); await api('songs/' + s.id, { name: i.value.trim() }); d.close(); await refresh(); draw(); }), d = dialog('Rename this song', [i, h('div.row', h('button.go', { onclick: go }, 'Save'), h('button', { onclick: () => d.close() }, 'Cancel'))]); i.select(); };
@@ -229,6 +247,21 @@ function settingsDialog() {
   draw();
 }
 
+/** Downloads ffmpeg, which saves videos and reads clips. */
+async function getSaver(say, stopped) {
+  await api('setup', { model: 'video' });
+  for (;;) {
+    await new Promise((q) => setTimeout(q, 400)); await refresh();
+    if (stopped()) { await api('setup', undefined, 'DELETE'); return; }
+    const x = S.setup.rows[0]; if (x) say(x.got / x.size, x.note || `${gb(x.got)} of ${gb(x.size)}`);
+    if (!S.setup.running) { if (S.setup.error) throw new Error(S.setup.error); return; }
+  }
+}
+function saverDialog(after) {
+  let stop = false, busy = true; const n = h('p.num', 'Starting'), i = h('i'), d = dialog('One extra download', [h('div.bar', i), n, h('div', h('button', { onclick: () => { stop = true; } }, 'Cancel'))], { onclose: () => !busy });
+  guard(async () => { try { await getSaver((f, t) => { i.style.width = f * 100 + '%'; n.textContent = t; }, () => stop); } finally { busy = false; d.close(); after?.(); } })();
+}
+
 // ---------- editor
 function editorScreen(id, say) {
   const A = $('#audio'), me = {};
@@ -243,7 +276,8 @@ function editorScreen(id, say) {
   /** The look of a style: changed in this song, saved by the user, or as it comes. */
   const saved = () => S.settings.styles || {};
   const lookOf = (n) => ({ ...Render.plain, ...(V.looks[n] || saved()[n] || Render.LOOKS[n] || Render.LOOKS['brat style']) });
-  const replan = () => { K = lookOf(V.style); pl = Render.plan(W, { snap: ui.snap, bpm: song.bpm, offset: song.offset, duration: song.duration }, K); ver++; };
+  const replan = () => { K = lookOf(V.style); pl = Render.plan(W, { snap: ui.snap, bpm: song.bpm, offset: song.offset, duration: song.duration }, K); const k = JSON.stringify([V.clips, V.footage, V.trim, V.cut, song.bpm, song.offset]); if (k !== segKey) { segKey = k; reseg(); } ver++; };
+  let segKey = '';
   const tweak = (o) => { V.looks[V.style] = { ...lookOf(V.style), ...o }; };
   const part = () => V.trim || [0, song.duration];
   /** Runs a change and makes it one undo step. `tag` joins repeated small changes. */
@@ -259,7 +293,7 @@ function editorScreen(id, say) {
   };
   /** Changes while a slider moves. The controls stay as they are, so the slider keeps the mouse. */
   const slide = (f, tag) => edit(f, tag, true);
-  const travel = (from, to) => { if (!from.length || tapping) return; to.push(snap()); const v = JSON.parse(from.pop()); W = v.W; song.bpm = v.bpm; song.offset = v.offset; ui = v.ui; V = v.V; picks.clear(); sel = clamp(sel, 0, W.length - 1); lastTag = ''; changed(); draw(); };
+  const travel = (from, to) => { if (!from.length || tapping) return; to.push(snap()); const v = JSON.parse(from.pop()); W = v.W; song.bpm = v.bpm; song.offset = v.offset; ui = v.ui; V = v.V; slot = null; picks.clear(); sel = clamp(sel, 0, W.length - 1); lastTag = ''; changed(); draw(); };
 
   // -- words
   /** Start of a word as it is shown: on the nearest quarter beat when that is close. */
@@ -363,11 +397,11 @@ function editorScreen(id, say) {
     el.bpm.value = +song.bpm.toFixed(2); el.snap.checked = ui.snap;
     replan(); nowI = -2;
     el.whole.style.display = V.trim ? '' : 'none';
-    el.rail.replaceChildren(...Object.entries(TABS).map(([n, d]) => h('button', { 'aria-pressed': String(tab === n), onclick: () => { if (tapping) endTap(); tab = n; fontsOpen = false; draw(); } }, svg(d, 24), n)));
+    el.rail.replaceChildren(...Object.entries(TABS).map(([n, d]) => h('button', { 'aria-pressed': String(tab === n), onclick: () => { if (tapping) endTap(); tab = n; fontsOpen = false; if (n !== 'Clips') slot = null; draw(); } }, svg(d, 24), n)));
     if (tapping) return drawTap(true);
     const scroll = $('.list', root)?.scrollTop || 0, cols = [...el.side.querySelectorAll('.scroll')].map((c) => c.scrollTop), same = el.side.dataset.tab === tab;
     el.side.dataset.tab = tab;
-    el.side.replaceChildren(...(tab === 'Style' ? [h('div.scroll', stylesCard(), layoutCard()), h('div.scroll', textCard())] : tab === 'Effects' ? [h('div.scroll', lookCard()), h('div.scroll', moveCard())] : tab === 'Video' ? [h('div.scroll', shapeCard()), h('div.scroll', beatCard())] : [lyricsCard(), h('div.scroll', wordCard(), fxCard())]));
+    el.side.replaceChildren(...(tab === 'Style' ? [h('div.scroll', stylesCard(), layoutCard()), h('div.scroll', textCard())] : tab === 'Effects' ? [h('div.scroll', lookCard()), h('div.scroll', moveCard())] : tab === 'Clips' ? [h('div.scroll', videosCard()), h('div.scroll', slot != null && V.clips[slot] ? slotCard() : fillCard(), V.clips.length > 1 && cutCard() || '')] : tab === 'Video' ? [h('div.scroll', shapeCard(), gradeCard()), h('div.scroll', cameraCard(), beatCard())] : [lyricsCard(), h('div.scroll', wordCard(), fxCard())]));
     if (same) el.side.querySelectorAll('.scroll').forEach((c, i) => { c.scrollTop = cols[i] || 0; });
     const l = $('.list', root);
     if (l) { l.scrollTop = scroll; const b = $('.w.sel', l); if (b && sel !== lastSel) b.scrollIntoView({ block: 'nearest' }); }
@@ -418,6 +452,145 @@ function editorScreen(id, say) {
         h('button', { onclick: split, disabled: [...w.t].length < 2 }, 'Split'),
         h('button', { onclick: () => edit(() => { const n = W[i + 1]; W.splice(i, 2, { ...w, t: `${w.t} ${n.t}`, e: n.e, bad: w.bad || n.bad }); }), disabled: i === W.length - 1 }, 'Join next'),
         h('button.warn', { onclick: () => edit(() => { W.splice(i, 1); if (w.nl && W[i]) W[i].nl = true; sel = clamp(i, 0, W.length - 1); }) }, 'Delete')));
+  };
+  // -- background videos
+  const VID = { items: [], busy: [], by: {} };
+  let slot = null, source = 'My videos', chosen = new Set(), clipT = 0, fillWhen = null, found = { Pixabay: {}, Coverr: {}, TikTok: {} }, okayed = false;
+  const beat = () => 60 / (song.bpm || 120);
+  const loadClips = guard(async () => {
+    clearTimeout(clipT);
+    const r = await api('clips'); if (gone) return;
+    const was = VID.items.map((c) => c.id).join() + VID.busy.map((b) => b.key + b.error).join();
+    VID.items = r.items; VID.busy = r.busy; VID.by = Object.fromEntries(r.items.map((c) => [c.id, c]));
+    const working = r.busy.some((b) => !b.error), now = r.items.map((c) => c.id).join() + r.busy.map((b) => b.key + b.error).join();
+    if (fillWhen && !r.busy.some((b) => !b.error && fillWhen.includes(b.key))) { const ids = r.items.filter((c) => fillWhen.includes(c.key)).map((c) => c.id); fillWhen = null; if (ids.length) { chosen.clear(); edit(() => fillWith(ids)); toast(`${many(ids.length, 'video')} behind your lyrics. Undo takes them away.`); } }
+    if (was !== now) { reseg(); if (tab === 'Clips' && !tapping) draw(); } else r.busy.forEach((b) => { const i = root.querySelector(`[data-busy="${CSS.escape(b.key)}"] i`); if (i) i.style.width = b.pct * 100 + '%'; });
+    if (working) clipT = setTimeout(loadClips, 600);
+  });
+  let segs = [];
+  const reseg = () => { segs = Render.segments(V, { bpm: song.bpm, offset: song.offset, from: part()[0], to: part()[1], duration: song.duration, lib: VID.by }); vids.forEach((v) => { v.pause(); v.removeAttribute('src'); }); vids.clear(); ver++; };
+  /** Spreads videos over the whole part, each for the chosen number of beats. A video that comes back shows another piece. */
+  const fillWith = (ids) => {
+    const every = V.every || 4, [a, b] = part(), n = Math.max(1, Math.ceil((b - (song.offset + Math.floor((a - song.offset) / beat() + 1e-3) * beat())) / beat() / every - 1e-3)), used = {};
+    V.footage = null; slot = null;
+    V.clips = Array.from({ length: Math.min(n, 800) }, (_, i) => { const id = ids[i % ids.length], len = every * beat(), room = Math.max(0, (VID.by[id]?.dur || 5) - len), k = used[id] = (used[id] ?? -1) + 1; return { id, b: every, off: room ? Math.round(((k * len * 1.3) % (room + 0.01)) * 100) / 100 : 0 }; });
+  };
+  const setClip = (o) => edit(() => { V.clips = V.clips.map((c, i) => (i === slot ? { ...c, ...o } : c)); }, 'clip' + Object.keys(o));
+
+  // the preview plays light copies of the videos, one element per clip on screen
+  const vids = new Map(), thumbs = {};
+  const thumb = (id) => { if (!thumbs[id]) { const i = thumbs[id] = new Image(); i.onload = () => { ver++; }; i.src = `/api/clips/item/${id}/thumb`; } return thumbs[id].naturalWidth ? thumbs[id] : null; };
+  const wantVid = (i, t, running) => {
+    const s = segs[i]; if (!s || !VID.by[s.id]) return null;
+    let v = vids.get(i);
+    if (!v) { v = document.createElement('video'); v.muted = true; v.preload = 'auto'; v.playsInline = true; v.onseeked = v.onloadeddata = () => { ver++; }; v.src = `/api/clips/item/${s.id}/preview`; vids.set(i, v); }
+    const d = Math.max(0.2, (v.duration || s.dur) - 0.04), at = Math.max(0, s.off + t - s.st) % d, diff = Math.abs(v.currentTime - at);
+    if (running && t >= s.st - 0.02) { v.playbackRate = demo ? 1 : rate; if (v.paused) { if (diff > 0.08) v.currentTime = at; v.play().catch(() => {}); } else if (diff > 0.2 && diff < d - 0.2 && !v.seeking) v.currentTime = at; }
+    else { if (!v.paused) v.pause(); if (diff > 0.02 && !v.seeking) v.currentTime = at; }
+    return v;
+  };
+  const media = (t) => {
+    const running = !A.paused || !!demo;
+    if (segs.length) { const i = Render.segAt(segs, t); for (const k of [...vids.keys()]) if (k < i - 1 || k > i + 1) { const v = vids.get(k); v.pause(); v.removeAttribute('src'); v.load(); vids.delete(k); } if (segs[i + 1] && segs[i + 1].st - t < 2.5) wantVid(i + 1, segs[i + 1].st, false); }
+    return (i) => { const v = wantVid(i, t, running); if (v && v.readyState >= 2) return { img: v, w: v.videoWidth, h: v.videoHeight }; const p = segs[i] && thumb(segs[i].id); return p ? { img: p, w: p.naturalWidth, h: p.naturalHeight } : null; };
+  };
+  /** For the export: exact pictures from the original videos, in order. */
+  const frameFeed = (w, hh, fps, a, b) => {
+    const open = new Map();
+    const reader = (i) => {
+      const s = segs[i], first = Math.max(0, Math.ceil((s.st - a) * fps - 1e-6)), next = segs[i + 1], end = Math.min(b, s.en + (next && next.tr !== 'Cut' ? Render.cutLen(V, next) : 0)), n = Math.max(1, Math.ceil((end - a) * fps) - first + 2);
+      const o = { count: -1, bmp: null, buf: new Uint8Array(0), stop: new AbortController(), done: false };
+      const src = fetch(`/api/clips/item/${s.id}/frames?` + new URLSearchParams({ w, h: hh, fps, n, start: s.off + a + first / fps - s.st }), { signal: o.stop.signal }).then((r) => { if (!r.ok) throw new Error(`I can't read the video "${VID.by[s.id]?.name || ''}".`); return r.body.getReader(); }); src.catch(() => {});
+      const pull = async () => {
+        let from = 2;
+        for (;;) {
+          for (let k = o.buf.indexOf(0xff, from); k >= 0 && k + 1 < o.buf.length; k = o.buf.indexOf(0xff, k + 1)) if (o.buf[k + 1] === 0xd9) { const j = o.buf.subarray(0, k + 2), bmp = await createImageBitmap(new Blob([j], { type: 'image/jpeg' })); o.buf = o.buf.slice(k + 2); return bmp; }
+          from = Math.max(2, o.buf.length - 1);
+          const r = await (await src).read(); if (r.done) return null;
+          const m = new Uint8Array(o.buf.length + r.value.length); m.set(o.buf); m.set(r.value, o.buf.length); o.buf = m;
+        }
+      };
+      o.at = async (f) => { while (o.count < f - first && !o.done) { const x = await pull(); if (!x) { o.done = true; break; } o.bmp?.close(); o.bmp = x; o.count++; } if (!o.bmp) throw new Error(`I can't read the video "${VID.by[s.id]?.name || ''}".`); };
+      return o;
+    };
+    return {
+      async ready(f) { const t = a + f / fps, sc = Render.scene(V, segs, t); for (const [i, o] of open) if (!sc || (i !== sc.i && i !== sc.prev)) { o.stop.abort(); o.bmp?.close(); open.delete(i); } if (sc) for (const i of [sc.i, sc.prev]) if (i >= 0 && VID.by[segs[i].id]) { if (!open.has(i)) open.set(i, reader(i)); await open.get(i).at(f); } },
+      get: (i) => { const o = open.get(i); return o?.bmp ? { img: o.bmp, w: o.bmp.width, h: o.bmp.height } : null; },
+      close() { for (const o of open.values()) { o.stop.abort(); o.bmp?.close(); } open.clear(); },
+    };
+  };
+
+  // the Clips tab
+  const THEMES = { 'Rainy night': 'rain night street', 'Night walk': 'night city walking', 'VHS party': 'friends party', Winter: 'snow winter', 'City rooftops': 'city night buildings', 'Empty roads': 'empty road driving' };
+  const tile = (c, o) => h('div.vt' + (o.on ? '.on' : ''), { 'data-busy': o.busy ? c.key : null }, h('button', { 'aria-pressed': o.on == null ? null : String(!!o.on), onclick: o.go, disabled: !!o.busy, title: c.name }, h('span.pic', o.pic ? h('img', { src: o.pic, alt: '', loading: 'lazy' }) : '', c.dur ? h('span.len', `${Math.round(c.dur)}s`) : '', o.mark ? h('b.mark', o.mark) : ''), h('span.cut', c.name), h('small.cut', c.from || '')), o.busy && h('div.bar', h('i', { style: `width:${(c.pct || 0) * 100}%` })), o.extra || '');
+  const useClip = (id) => { if (slot != null) return setClip({ id, off: 0 }); chosen.has(id) ? chosen.delete(id) : chosen.add(id); draw(); };
+  const addFiles = guard(async (files) => { for (const f of files) { toast(`Reading ${f.name}`); const c = await api('clips/file?' + new URLSearchParams({ name: f.name }), f); if (gone) return; chosen.add(c.id); await loadClips(); toast(`${c.name} is added.`); } draw(); });
+  const videosCard = () => {
+    const box = card('Videos', pills(['My videos', 'Pixabay', 'Coverr', 'TikTok'], source, (v) => { source = v; draw(); }));
+    if (!S.saver) { box.append(h('p', 'Background videos need one extra download, the same one as for saving videos.'), h('div', h('button.go', { onclick: () => saverDialog(draw) }, `Download, ${gb(S.sizes.video)}`))); return box; }
+    if (slot != null) box.append(h('p.note', `Pick a video for clip ${slot + 1}.`));
+    const wait = VID.busy.filter((b) => (source === 'My videos' ? true : b.key.startsWith(source.toLowerCase())));
+    const busyTiles = wait.filter((b) => !b.error).map((b) => tile(b, { busy: true })), failed = wait.filter((b) => b.error).map((b) => h('p.note', `${b.name}: ${b.error}`));
+    if (source === 'My videos') {
+      const file = h('input', { type: 'file', accept: 'video/*,.mkv', multiple: true, style: 'display:none', onchange: (e) => { const l = [...e.target.files]; e.target.value = ''; addFiles(l); } });
+      box.append(file, h('div.row', h('button.strong', { onclick: () => file.click() }, 'Add files from my PC'), VID.items.length > 0 && h('span.muted', many(VID.items.length, 'video'))), ...failed);
+      if (!VID.items.length && !busyTiles.length) box.append(h('p.muted', 'No videos yet. Add your own, or look for some with the buttons above.'));
+      else box.append(h('div.vids', busyTiles, VID.items.map((c) => tile(c, { on: slot != null ? V.clips[slot]?.id === c.id : chosen.has(c.id), pic: `/api/clips/item/${c.id}/thumb`, go: () => useClip(c.id), extra: h('button.x', { 'aria-label': `Delete the video ${c.name}`, title: 'Delete this video', onclick: () => ask(`Delete "${c.name}"?`, 'It disappears from every song that uses it. You can\'t undo this. Your own original file stays where it is.', 'Delete', guard(async () => { await api('clips/item/' + c.id, undefined, 'DELETE'); chosen.delete(c.id); if (V.clips.some((q) => q.id === c.id) || V.footage === c.id) edit(() => { V.clips = V.clips.filter((q) => q.id !== c.id); if (V.footage === c.id) V.footage = null; slot = null; }); await loadClips(); draw(); })) }, '×') }))));
+      return box;
+    }
+    const F = found[source], site = source.toLowerCase(), done = (k) => VID.items.find((c) => c.key === k), working = (k) => VID.busy.some((b) => b.key === k && !b.error);
+    const take = guard(async (keys) => { await api('clips/take', { keys }); await loadClips(); draw(); });
+    const grid = () => h('div.vids', (F.hits || []).map((c) => { const have = done(c.key); return working(c.key) ? tile({ ...c, ...VID.busy.find((b) => b.key === c.key) }, { busy: true, pic: `/api/clips/picture?key=${encodeURIComponent(c.key)}` }) : tile(c, { pic: `/api/clips/picture?key=${encodeURIComponent(c.key)}`, mark: have ? '✓' : '', on: have ? (slot != null ? V.clips[slot]?.id === have.id : chosen.has(have.id)) : null, go: () => have ? useClip(have.id) : take([c.key]) }); }));
+    if (source === 'TikTok') {
+      if (!S.tiktok) { box.append(h('p', 'For TikTok you need yt-dlp, a free program that saves videos. It comes from its own GitHub page.'), h('div', h('button.go', { onclick: guard(async (e) => { e.target.disabled = true; e.target.textContent = 'Downloading'; try { await api('clips/tiktok', {}); } finally { await refresh(); if (!gone) draw(); } }) }, 'Download yt-dlp'))); return box; }
+      const who = h('input', { type: 'text', value: F.q || '', placeholder: 'creator-name', spellcheck: false, 'aria-label': "TikTok creator's name", onkeydown: (e) => { if (e.key === 'Enter') look(); } }), text = h('textarea', { 'aria-label': 'Links to TikTok videos', placeholder: 'https://www.tiktok.com/@name/video/...', style: 'height:80px' }), file = h('input', { type: 'file', accept: '.txt,.json', style: 'display:none', onchange: async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) links(await f.text()); } });
+      const allowed = (f) => okayed ? f() : toast('First tick the box: only use videos of creators who allow it.');
+      const look = guard(async () => { if (!who.value.trim()) return who.focus(); F.q = who.value.trim(); F.wait = true; F.hits = []; draw(); try { F.hits = await api('clips/tiktok?' + new URLSearchParams({ who: F.q })); } finally { F.wait = false; if (!gone) draw(); } });
+      const links = (t) => allowed(guard(async () => { const r = await api('clips/links', { text: t }); toast(`${many(r.count, 'video')} on the way.`); await loadClips(); draw(); }));
+      box.append(h('label.c', h('input', { type: 'checkbox', checked: okayed, onchange: (e) => { okayed = e.target.checked; } }), 'The creators of these videos allow others to use them'), h('div.row', h('div.grow', who), h('button.strong', { onclick: look, disabled: F.wait }, F.wait ? 'Looking' : 'List videos')), h('label.f', 'Or paste links', text), h('div.row', h('button', { onclick: () => links(text.value) }, 'Get these'), h('button', { onclick: () => file.click() }, 'Open a links file'), file), ...failed);
+      const g = grid(); g.addEventListener('click', (e) => { if (!okayed && !e.target.closest('.on') && !e.target.closest('button')?.querySelector('.mark')) { e.stopPropagation(); allowed(() => {}); } }, true);
+      if (F.hits?.length) box.append(g); else if (busyTiles.length) box.append(h('div.vids', busyTiles));
+      return box;
+    }
+    const keys = S.settings.keys || {};
+    if (!keys[site] || F.newKey) {
+      const k = h('input', { type: 'text', placeholder: 'Paste your key', spellcheck: false, 'aria-label': `${source} key`, onkeydown: (e) => { if (e.key === 'Enter') keep(); } }), keep = guard(async () => { if (!k.value.trim()) return k.focus(); setting('keys', { ...keys, [site]: k.value.trim() }); F.newKey = false; draw(); });
+      box.append(h('p', `${source} is free, but it wants to know who is searching. You do this once:`), h('ol', h('li', `Open ${source} and make a free account.`), h('li', site === 'pixabay' ? 'On that page, look for your key. It is shown behind the word "key".' : 'Make an app there and copy its API key.'), h('li', 'Paste it here.')), h('div.row', h('button', { onclick: guard(async () => { const r = await api('open', { what: site }); if (!S.folder.includes('\\')) window.open(r.url); }) }, `Open ${source}`)), h('div.row', h('div.grow', k), h('button.go', { onclick: keep }, 'Save')));
+      return box;
+    }
+    const q = h('input', { type: 'text', value: F.q || '', placeholder: 'e.g. rainy night', 'aria-label': 'What should the videos show?', onkeydown: (e) => { if (e.key === 'Enter') go(q.value); } });
+    const go = guard(async (text, page = 0) => { if (!text.trim()) return q.focus(); F.q = text; F.wait = true; draw(); try { const r = await api('clips/search?' + new URLSearchParams({ site, q: THEMES[text] || text, page })); F.hits = page ? [...F.hits, ...r.filter((x) => !F.hits.some((y) => y.key === x.key))] : r; F.page = page; F.more = r.length >= 20; } catch (e) { if (/key/.test(e.message)) F.newKey = true; throw e; } finally { F.wait = false; if (!gone) draw(); } });
+    box.append(h('div.row', h('div.grow', q), h('button.strong', { onclick: () => go(q.value), disabled: F.wait }, F.wait ? 'Looking' : 'Find')), h('div.pills.small', Object.keys(THEMES).map((n) => h('button', { 'aria-pressed': String(F.q === n), onclick: () => go(n) }, n))), ...failed);
+    if (F.hits?.length) {
+      const first = F.hits.slice(0, 6).map((c) => c.key);
+      box.append(h('div.row', h('button.go', { onclick: () => { fillWhen = first; take(first); toast(`Getting ${many(first.length, 'video')}. They go behind your lyrics when they are ready.`); } }, `Use the first ${first.length}`), h('span.muted.grow', 'or pick the ones you like')), grid(), h('div.row', F.more && h('button', { onclick: () => go(F.q, F.page + 1), disabled: F.wait }, 'Show more'), h('span.muted.grow'), site === 'coverr' ? h('button.plain', { onclick: () => api('open', { what: 'coverr-home' }) }, 'Videos by Coverr') : h('span.muted', 'Videos from Pixabay')));
+    } else if (F.hits && !F.wait) box.append(h('p.muted', 'Nothing found. Try other words, in English.'));
+    return box;
+  };
+  const slotCard = () => {
+    const c = V.clips[slot], v = VID.by[c.id], len = c.b * beat(), go = (d) => { slot = clamp(slot + d, 0, V.clips.length - 1); const s = segs.find((q) => q.k === slot); if (s) { A.pause(); A.currentTime = s.st + 0.01; } draw(); };
+    return card(`Clip ${slot + 1} of ${V.clips.length}`, h('div.row', h('span.grow.cut', v?.name || 'This video is gone'), h('button', { disabled: !slot, 'aria-label': 'Previous clip', onclick: () => go(-1) }, '‹'), h('button', { disabled: slot === V.clips.length - 1, 'aria-label': 'Next clip', onclick: () => go(1) }, '›')),
+      h('div.step', h('span.grow', 'Length'), h('button', { 'aria-label': 'Shorter', disabled: c.b <= 1, onclick: () => setClip({ b: c.b - 1 }) }, '−'), h('output', { style: 'min-width:118px' }, `${many(c.b, 'beat')}, ${len.toFixed(1)}s`), h('button', { 'aria-label': 'Longer', disabled: c.b >= 64, onclick: () => setClip({ b: c.b + 1 }) }, '+')),
+      v && v.dur - len > 0.3 && range('Starts in the video at', [0, Math.floor((v.dur - len) * 10) / 10, 0.1], () => c.off || 0, (x) => { V.clips = V.clips.map((q, i) => (i === slot ? { ...q, off: x } : q)); }, (x) => x.toFixed(1) + 's'),
+      h('div.row', h('button', { onclick: () => edit(() => { V.clips = [...V.clips.slice(0, slot + 1), { ...c, off: v && v.dur > 2 * len ? Math.min((c.off || 0) + len, v.dur - len) : 0 }, ...V.clips.slice(slot + 1)]; slot++; }) }, 'Add clip after'), h('button.warn', { onclick: () => edit(() => { V.clips = V.clips.filter((_, i) => i !== slot); slot = V.clips.length ? Math.min(slot, V.clips.length - 1) : null; }) }, 'Remove clip'), h('button.strong', { onclick: () => { slot = null; draw(); } }, 'Done')));
+  };
+  const fillCard = () => {
+    const every = V.every || 4, order = [...new Set(V.clips.map((c) => c.id))].filter((id) => VID.by[id]), ids = [...chosen].filter((id) => VID.by[id]);
+    const kids = V.footage ? [h('p', `"${VID.by[V.footage]?.name || 'Your video'}" plays behind the words from start to end.`), h('div', h('button', { onclick: () => edit(() => { V.footage = null; }) }, 'Use clips instead'))] : [field('Switch every', h('div.row', pills([1, 2, 4, 8, 16], every, (n) => edit(() => { V.every = n; if (order.length) fillWith(order); })), h('span.muted', every === 1 ? 'beat' : 'beats')))];
+    if (ids.length) kids.push(h('div', h('button.go', { onclick: () => { edit(() => fillWith(ids)); chosen.clear(); draw(); } }, `Fill the video with ${ids.length === 1 ? 'this video' : `these ${ids.length}`}`)), ids.length === 1 && h('div', h('button', { onclick: () => { edit(() => { V.footage = ids[0]; V.clips = []; slot = null; }); chosen.clear(); draw(); } }, 'Play it once from start to end')));
+    else if (!V.clips.length && !V.footage) kids.push(h('p.muted', 'Click the videos you want, then fill the video with them.'));
+    if (V.clips.length) kids.push(h('p.muted', 'Click a clip on the timeline to change it. Drag its edge to make it longer.'), h('div', h('button.warn', { onclick: () => edit(() => { V.clips = []; slot = null; }) }, 'Remove all clips')));
+    return card('In your video', ...kids);
+  };
+  const CUTS = { Cut: 'Switches straight to the next clip', Fade: 'One clip melts into the next', Black: 'Goes dark, then the next clip lights up', Slide: 'The next clip pushes the old one away', Zoom: 'Rushes into the next clip', Blur: 'Goes out of focus and back' };
+  const cutCard = () => {
+    const mine = slot != null && slot > 0, now = (mine && V.clips[slot].tr) || V.cut.kind, demoCut = () => { const s = mine ? segs.find((q) => q.k === slot) : segs[1]; if (s) showOff(Math.max(0, s.st - 0.5), V.cut.len + 1); };
+    return card('Transitions', h('p.muted', mine ? `Into clip ${slot + 1} only.` : 'Between all clips.'), pills(Object.keys(CUTS), now, (v) => { edit(() => { if (mine) V.clips = V.clips.map((c, i) => (i === slot ? { ...c, tr: v } : c)); else { V.cut = { ...V.cut, kind: v }; V.clips = V.clips.map(({ tr, ...c }) => c); } }); demoCut(); }), h('p.muted', CUTS[now]), now !== 'Cut' && range('Takes', [0.2, 1.2, 0.1], () => V.cut.len, (v) => { V.cut = { ...V.cut, len: v }; }, (v) => v.toFixed(1) + 's'), now !== 'Cut' && h('div', h('button', { onclick: demoCut }, 'Show it')));
+  };
+  const gradeCard = () => { const one = (n, k) => range(n, [0, 100, 5], () => V.grade[k] || 0, (v) => { V.grade = { ...V.grade, [k]: v }; }, (v) => (v ? v + '%' : 'Off')); return card('Look', h('p.muted', 'This goes over every clip, so videos from different places match.'), one('Darken', 'dark'), one('Blue tint', 'tint'), one('Grain', 'grain')); };
+  const cameraCard = () => {
+    const one = (n, k) => range(n, [0, 100, 5], () => V.grade[k] || 0, (v) => { V.grade = { ...V.grade, [k]: v }; }, (v) => (v ? v + '%' : 'Off'));
+    return card('Camera', one('Handheld', 'hand'), one('VHS', 'vhs'), V.grade.vhs > 0 && h('label.c', h('input', { type: 'checkbox', checked: !!V.grade.stamp, onchange: (e) => edit(() => { V.grade = { ...V.grade, stamp: e.target.checked }; }) }), 'Show a date in the corner'), V.grade.vhs > 0 && V.grade.stamp && h('input', { type: 'text', value: V.grade.date || 'DEC 31 1998', maxLength: 20, 'aria-label': 'The date', onchange: (e) => edit(() => { V.grade = { ...V.grade, date: e.target.value.trim() }; }) }), h('p.muted', 'Makes clean clips look filmed by hand or on an old tape.'));
   };
   // -- controls of the other tabs
   const card = (title, ...kids) => h('section.card', { 'aria-label': title }, h('h2', title), ...kids);
@@ -477,7 +650,7 @@ function editorScreen(id, say) {
       (K.comeIn !== 'Pop' || K.goOut !== 'Cut') && range('Takes', [0.1, 0.8, 0.05], () => K.moveT, (v) => tweak({ moveT: v }), (v) => v.toFixed(2) + 's'),
       h('p.muted', Render.together(K) ? 'In this style, all the words on screen move together.' : 'Words that are sung very fast move faster, so you can always read them.'));
   };
-  const shapeCard = () => card('Shape', pills([['Square', 'Square'], ['Tall', 'Tall, for the whole phone']], V.shape, (v) => edit(() => { V.shape = v; })), h('h2', { style: 'margin-top:6px' }, 'Background'), h('div.row', colour('Colour of the background', () => V.bg, (c) => { V.bg = c; }), quick('Background', (c) => { V.bg = c; })), h('p.muted', 'Background videos come in the next version.'));
+  const shapeCard = () => card('Shape', pills([['Square', 'Square'], ['Tall', 'Tall, for the whole phone']], V.shape, (v) => edit(() => { V.shape = v; })), h('h2', { style: 'margin-top:6px' }, 'Background'), h('div.row', colour('Colour of the background', () => V.bg, (c) => { V.bg = c; }), quick('Background', (c) => { V.bg = c; })), h('p.muted', 'You see this colour where there is no clip.'));
   const beatCard = () => {
     const P = V.pulse, on = P.Flash || P.Zoom || P.Shake;
     return card('Beat effects', field('On the beat', h('div.pills', ['Flash', 'Zoom', 'Shake'].map((n) => h('button', { 'aria-pressed': String(!!P[n]), onclick: () => { edit(() => { V.pulse = { ...V.pulse, [n]: !P[n] }; }); if (!P[n]) { const q = here(); if (q) showOff(q.from, 2.4); } } }, n)))),
@@ -515,7 +688,8 @@ function editorScreen(id, say) {
   const setZoom = (z) => { const v = view(), mid = A.currentTime, off = (mid - left) * zoom; zoom = clamp(z, 20, 600); left = clampLeft(mid - (off > 0 && off < v.w ? off : v.w / 2) / zoom, v.w); };
   const clampLeft = (l, w) => clamp(l, 0, Math.max(0, song.duration - w / zoom));
   const reveal = (t, force) => { const w = view().w; if (force || t < left || t > left + w / zoom) if (t < left + 40 / zoom || t > left + (w - 60) / zoom) left = clampLeft(t - (w * 0.35) / zoom, w); };
-  const WY = 34, WH = 58;
+  const WY = 28, WH = 54, CH = 46;
+  const clipSpot = (px, py) => { if (V.footage || !segs.length || py < view().h - CH - 6) return null; const t = left + px / zoom, i = segs.findIndex((s) => t >= s.st && t < s.en); if (i < 0) return null; return { i, edge: (segs[i].en - t) * zoom < 9 && !segs[i].again }; };
   const spot = (px, py) => { if (py < WY || py > WY + WH) return null; const t = left + px / zoom; for (let i = Math.max(0, wordAt(t) - 1); i < W.length && W[i].s - 0.05 < t; i++) { const a = (W[i].s - left) * zoom, b = (W[i].e - left) * zoom; if (px >= a - 2 && px <= b + 2) { const e = Math.min(9, (b - a) / 3); return { i, part: px < a + e ? 'start' : px > b - e ? 'end' : 'all' }; } } return null; };
   const wireCanvas = () => {
     const c = el.canvas;
@@ -523,12 +697,15 @@ function editorScreen(id, say) {
       const v = view(), px = e.clientX - v.x, py = e.clientY - v.y, s = spot(px, py);
       if (tapping) return;
       c.setPointerCapture(e.pointerId);
+      const cs = clipSpot(px, py);
+      if (cs) { const q = segs[cs.i]; grab = { clip: q.k, edge: cs.edge, x: px, b: V.clips[q.k].b, before: snap(), moved: false }; if (slot !== q.k || tab !== 'Clips') { slot = q.k; tab = 'Clips'; } if (!cs.edge) { stopAt = null; demo = null; A.currentTime = clamp(left + px / zoom, 0, song.duration); } draw(); return; }
       grab = s && !busyJob ? { ...s, x: px, before: snap(), s: W[s.i].s, e: W[s.i].e, moved: false, last: 0 } : { seek: true };
       if (s) { sel = s.i; draw(); } else if (!s) { stopAt = null; A.currentTime = clamp(left + px / zoom, 0, song.duration); }
     };
     c.onpointermove = (e) => {
       const v = view(), px = e.clientX - v.x, py = e.clientY - v.y;
-      if (!grab) { const s = spot(px, py); c.style.cursor = !s ? 'pointer' : s.part === 'all' ? 'grab' : 'ew-resize'; return; }
+      if (!grab) { const q = clipSpot(px, py); if (q) { c.style.cursor = q.edge ? 'ew-resize' : 'pointer'; return; } const s = spot(px, py); c.style.cursor = !s ? 'pointer' : s.part === 'all' ? 'grab' : 'ew-resize'; return; }
+      if (grab.clip != null) { if (!grab.edge) return; const b = clamp(Math.round(grab.b + (px - grab.x) / zoom / beat()), 1, 64); if (b !== V.clips[grab.clip].b) { grab.moved = true; V.clips = V.clips.map((q, i) => (i === grab.clip ? { ...q, b } : q)); replan(); } return; }
       if (grab.seek) { A.currentTime = clamp(left + px / zoom, 0, song.duration); return; }
       const d = (px - grab.x) / zoom, w = W[grab.i];
       if (!grab.moved && Math.abs(px - grab.x) < 3) return;
@@ -542,7 +719,7 @@ function editorScreen(id, say) {
     c.onpointerup = c.onpointercancel = () => {
       const g = grab; grab = null;
       if (!g || g.seek) return;
-      if (g.moved) { undo.push(g.before); redo = []; lastTag = ''; changed(); draw(); } else select(g.i);
+      if (g.moved) { undo.push(g.before); redo = []; lastTag = ''; changed(); draw(); } else if (g.clip == null) select(g.i);
     };
     c.onwheel = (e) => { e.preventDefault(); if (e.ctrlKey) setZoom(zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15)); else { left = clampLeft(left + (e.deltaX || e.deltaY) / zoom, view().w); follow = false; } };
   };
@@ -566,10 +743,12 @@ function editorScreen(id, say) {
     const gap = [1, 2, 5, 10, 30, 60].find((g) => g * zoom > 60) || 120;
     for (let s = Math.ceil(left / gap) * gap; s < end; s += gap) G.fillText(mmss(s), (s - left) * zoom + 4, 12);
     // waveform
-    const y0 = WY + WH + (v.h - WY - WH) / 2, amp = (v.h - WY - WH) / 2 - 8;
+    const strip = segs.length ? CH + 6 : 0, y0 = WY + WH + (v.h - strip - WY - WH) / 2, amp = Math.max(6, (v.h - strip - WY - WH) / 2 - 5);
     G.fillStyle = K2.wave; G.beginPath();
     for (let x = 0; x < v.w; x += 2) { const a = Math.floor((left + x / zoom) * 100), z = Math.max(a + 1, Math.ceil((left + (x + 2) / zoom) * 100)); let m = 0; for (let k = a; k < z && k < peaks.length; k++) m = Math.max(m, peaks[k]); const q = Math.max(1, (m / 255) * amp); G.rect(x, y0 - q, 1.4, q * 2); }
     G.fill();
+    // clips
+    for (const s of segs) { if (s.en < left || s.st > end) continue; const x = (Math.max(0, s.st) - left) * zoom, wd = (Math.min(s.en, song.duration) - Math.max(0, s.st)) * zoom - 1.5, y = v.h - CH - 3, on = slot === s.k && !V.footage, im = thumb(s.id); if (wd < 1) continue; G.save(); G.beginPath(); G.roundRect(x, y, wd, CH, 5); G.clip(); G.fillStyle = K2.word; G.fillRect(x, y, wd, CH); if (im) { const iw = CH * 1.5, r2 = Math.max(iw / im.naturalWidth, CH / im.naturalHeight), sw = iw / r2, sh = CH / r2; for (let q = Math.max(0, Math.floor((-x) / iw)) * iw; q < wd && x + q < v.w; q += iw) G.drawImage(im, (im.naturalWidth - sw) / 2, (im.naturalHeight - sh) / 2, sw, sh, x + q, y, iw, CH); } if (s.again) { G.fillStyle = '#0008'; G.fillRect(x, y, wd, CH); } G.restore(); if (s.tr !== 'Cut') { G.fillStyle = '#f2b35b'; G.beginPath(); G.moveTo(x, y); G.lineTo(x + 9, y); G.lineTo(x, y + 9); G.fill(); } if (on) { G.strokeStyle = '#f2b35b'; G.lineWidth = 3; G.beginPath(); G.roundRect(x + 1.5, y + 1.5, wd - 3, CH - 3, 4); G.stroke(); } }
     // words
     G.font = '600 14px Archivo, sans-serif';
     for (let i = Math.max(0, wordAt(left) - 1); i < W.length && W[i].s < end; i++) {
@@ -586,17 +765,17 @@ function editorScreen(id, say) {
 
   // -- preview
   let drawn = '', gone = false;
-  const project = () => ({ W: tapping ? W.slice(0, tapping.i) : W, K, plan: tapping ? Render.plan(W.slice(0, tapping.i), { bpm: song.bpm, offset: 0, duration: song.duration }, K) : pl, pulse: V.pulse, bpm: song.bpm, offset: song.offset, bg: V.bg, narrow });
+  const project = () => ({ W: tapping ? W.slice(0, tapping.i) : W, K, plan: tapping ? Render.plan(W.slice(0, tapping.i), { bpm: song.bpm, offset: 0, duration: song.duration }, K) : pl, pulse: V.pulse, bpm: song.bpm, offset: song.offset, bg: V.bg, narrow, view: V, segs });
   const drawStage = (t) => {
     const i = tapping ? Math.min(wordAt(t), tapping.i - 1) : wordAt(t);
     if (i !== nowI) { nowI = i; $('.w.now', root)?.classList.remove('now'); const b = i >= 0 && t < W[i].e + 0.3 && $(`.w[data-i="${i}"]`, root); if (b) { b.classList.add('now'); if (!A.paused) b.scrollIntoView({ block: 'nearest' }); } }
     const c = el.cv, tall = V.shape === 'Tall', ar = tall ? 9 / 16 : 1;
     el.stage.style.setProperty('--ar', ar);
-    const w = Math.max(2, Math.min(1080, Math.round(el.stage.clientWidth * (devicePixelRatio || 1)))), hh = Math.round(w / ar), key = `${t}|${ver}|${w}|${hh}|${guide}|${tapping?.i}`;
+    const w = Math.max(2, Math.min(1080, Math.round(el.stage.clientWidth * (devicePixelRatio || 1)))), hh = Math.round(w / ar), key = `${t}|${ver}|${w}|${hh}|${guide}|${tapping?.i}`; if (segs.length && A.paused && !demo) vids.forEach((v) => { if (!v.paused) v.pause(); });
     if (key === drawn) return;
     drawn = key;
     if (c.width !== w || c.height !== hh) { c.width = w; c.height = hh; }
-    Render.draw(c.getContext('2d'), w, hh, t, project());
+    const pr = project(); pr.media = media(t); Render.draw(c.getContext('2d'), w, hh, t, pr);
     const g = `${guide}${tall}`;
     if (el.guide.dataset.g !== g) { el.guide.dataset.g = g; el.guide.replaceChildren(...(!guide ? [] : tall ? [h('div', { style: 'left:0;right:0;top:0;height:7%' }, 'Tabs'), h('div', { style: 'left:0;right:0;bottom:0;height:20%' }, 'Caption and sound'), h('div', { style: 'right:0;width:13%;top:43%;bottom:20%' }, 'Buttons')] : [h('div', { style: 'right:0;width:13%;top:39%;bottom:0' }, 'Buttons')])); }
   };
@@ -637,29 +816,18 @@ function editorScreen(id, say) {
         h('div.row', S.saver ? h('button.go', { onclick: save }, text && o.back === 'Transparent' ? 'Save MOV' : 'Save MP4') : h('button.go', { onclick: fetchSaver }, `Download the video saver, ${gb(S.sizes.video)}`), h('button', { onclick: () => d.close() }, 'Close')), !S.saver && h('p.muted', 'You need this once. After that, saving works offline.') || '');
     };
     const wait = (title) => { const n = h('p.num', 'Starting'), i = h('i'); box.replaceChildren(h('b', title), h('div.bar', i), n, h('div.row', h('button', { onclick: () => { stop = true; } }, 'Cancel'))); return (f, txt) => { i.style.width = f * 100 + '%'; n.textContent = txt; }; };
-    const fetchSaver = guard(async () => {
-      const say = wait('Downloading the video saver'); busy = true;
-      try {
-        await api('setup', { model: 'video' });
-        for (;;) {
-          await new Promise((q) => setTimeout(q, 400)); await refresh();
-          if (gone) return;
-          if (stop) { stop = false; await api('setup', undefined, 'DELETE'); break; }
-          const x = S.setup.rows[0]; if (x) say(x.got / x.size, x.note || `${gb(x.got)} of ${gb(x.size)}`);
-          if (!S.setup.running) { if (S.setup.error) throw new Error(S.setup.error); break; }
-        }
-      } finally { busy = false; if (box.isConnected) form(); }
-    });
+    const fetchSaver = guard(async () => { busy = true; const say = wait('Downloading the video saver'); try { await getSaver(say, () => stop || gone); } finally { busy = false; stop = false; if (box.isConnected) form(); } });
     const save = guard(async () => {
       const [w, hh] = size(), [a, b] = part(), n = Math.max(1, Math.round((b - a) * o.fps)), mode = o.kind === 'Full video' ? 'full' : o.back === 'Green' ? 'green' : 'alpha', say = wait('Saving your video');
       busy = true; await flush();
       const c = document.createElement('canvas'); c.width = w; c.height = hh;
-      const x = c.getContext('2d', { willReadFrequently: true }), t0 = performance.now(), p = project();
+      const x = c.getContext('2d', { willReadFrequently: true }), t0 = performance.now(), p = project(), feed = mode === 'full' && segs.length ? frameFeed(w, hh, o.fps, a, b) : null; if (feed) p.media = feed.get;
       try {
         await api(`songs/${id}/export`, { w, h: hh, fps: o.fps, start: a, end: b, kind: mode });
         let sent = Promise.resolve();
         for (let k = 0; k < n; k++) {
           if (stop || gone) throw null;
+          if (feed) await feed.ready(k);
           Render.draw(x, w, hh, a + k / o.fps, p, mode);
           const data = x.getImageData(0, 0, w, hh).data;
           await sent; // the next picture is drawn while this one is on its way
@@ -670,7 +838,9 @@ function editorScreen(id, say) {
         const f = await api('export/done', {});
         busy = false;
         box.replaceChildren(h('b', 'Your video is saved.'), h('p', { style: 'overflow-wrap:anywhere;user-select:text' }, f.path), h('div.row', h('button.go', { onclick: () => api('show-video', {}).catch(toast) }, 'Open the folder'), h('button', { onclick: () => d.close() }, 'Close')));
+        feed?.close();
       } catch (e) {
+        feed?.close();
         await api('export', undefined, 'DELETE').catch(() => {});
         busy = false; if (box.isConnected) form(); stop = false;
         if (e) throw e; else if (!gone) toast('Stopped. No video was saved.');
@@ -711,17 +881,17 @@ function editorScreen(id, say) {
   const keyup = (e) => { if (e.key === ' ' && e.target.tagName === 'BUTTON' && root.contains(e.target)) e.preventDefault(); };
   window.addEventListener('keydown', keys); window.addEventListener('keyup', keyup);
   window.addEventListener('pagehide', flush);
-  me.leave = () => { gone = true; cancelAnimationFrame(raf); clearTimeout(jobT); flush(); A.pause(); A.onerror = null; A.removeAttribute('src'); A.load(); window.removeEventListener('keydown', keys); window.removeEventListener('keyup', keyup); window.removeEventListener('pagehide', flush); };
+  me.leave = () => { gone = true; clearTimeout(clipT); vids.forEach((v) => { v.pause(); v.removeAttribute('src'); }); vids.clear(); cancelAnimationFrame(raf); clearTimeout(jobT); flush(); A.pause(); A.onerror = null; A.removeAttribute('src'); A.load(); window.removeEventListener('keydown', keys); window.removeEventListener('keyup', keyup); window.removeEventListener('pagehide', flush); };
 
   guard(async () => {
     try { [song, peaks] = await Promise.all([api('songs/' + id), api(`songs/${id}/peaks`)]); } catch (e) { show(songsScreen); throw e; }
     if (screen !== me) return;
     W = song.words || []; ui = { ...ui, ...(song.ui || {}) };
-    V = { style: 'brat style', looks: {}, shape: 'Square', bg: '#0b0b0b', pulse: { Flash: false, Zoom: false, Shake: false, n: 5, every: 2 }, trim: null, ...(song.view || {}) };
+    V = { style: 'brat style', looks: {}, shape: 'Square', bg: '#0b0b0b', pulse: { Flash: false, Zoom: false, Shake: false, n: 5, every: 2 }, trim: null, clips: [], footage: null, every: 4, cut: { kind: 'Cut', len: 0.4 }, grade: {}, ...(song.view || {}) };
     if (!song.view && ui.max) V.looks['brat style'] = { ...Render.LOOKS['brat style'], max: ui.max, lines: ui.lines || 3 };
     delete ui.max; delete ui.lines; song.bpm = +song.bpm || 120; song.offset = +song.offset || 0;
     A.src = `/api/songs/${id}/audio`; A.volume = clamp(S.settings.volume ?? 0.8, 0, 1); A.preservesPitch = true;
-    build(); draw(); loop();
+    build(); draw(); loop(); loadClips();
     if (say) toast(say);
     if ((await api('job')).running) watch();
   })();

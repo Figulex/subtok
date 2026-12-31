@@ -140,6 +140,38 @@ def main():
             time.sleep(0.8)
             check("delete and undo are saved", less == n - 1 and len(api("songs/" + sid)["words"]) == n)
 
+            ff = next(data.rglob("ffmpeg.exe"))
+            films = []
+            for name, src in (("bars", "testsrc2=s=1280x720:r=30:d=6"), ("tall", "mandelbrot=s=540x960:r=24")):
+                films.append(OUT / f"{name}.mp4")
+                subprocess.run([str(ff), "-v", "error", "-y", "-f", "lavfi", "-i", src, "-t", "6", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(films[-1])], check=True)
+            t = time.time()
+            page.locator(".rail button", has_text="Clips").click()
+            page.set_input_files('input[accept^="video"]', [str(f) for f in films])
+            page.locator(".vt.on").nth(1).wait_for(timeout=120000)
+            page.get_by_role("button", name="Fill the video with these 2").click()
+            page.get_by_role("button", name="Fade", exact=True).click()
+            time.sleep(2)
+            page.locator(".rail button", has_text="Video").click()
+            page.locator('input[aria-label="VHS"]').fill("60")
+            page.evaluate("document.querySelector('#audio').currentTime = 3")
+            time.sleep(1.5)
+            page.screenshot(path=OUT / "5-clips.png")
+            seen = page.evaluate("(() => { const c = document.querySelector('.stage canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, 40).data; let m = 0; for (let i = 0; i < d.length; i += 4) m = Math.max(m, d[i], d[i + 1], d[i + 2]); return m })()")
+            time.sleep(0.6)
+            view = api("songs/" + sid)["view"]
+            check("clips play behind the words", len(view["clips"]) > 3 and seen > 60, f"{len(view['clips'])} clips, {time.time() - t:.0f} s")
+            page.locator(".rail button", has_text="Clips").click()
+            page.get_by_role("button", name="TikTok", exact=True).click()
+            page.get_by_role("button", name="Download yt-dlp").click()
+            page.get_by_role("button", name="List videos").wait_for(timeout=180000)
+            check("the TikTok helper downloads", api("state")["tiktok"])
+            try:  # TikTok often blocks test machines, so this doesn't count
+                hits = api("clips/tiktok?who=tiktok")
+                print("INFO  TikTok list:", len(hits), "videos")
+            except Exception as e:
+                print("INFO  TikTok list:", getattr(e, "read", lambda: e)())
+
             fonts = api("fonts")
             check("installed fonts are found", "Arial" in fonts and len(fonts) > 20, f"{len(fonts)} fonts, Arial Narrow: {'Arial Narrow' in fonts}")
             for style in ("karaoke", "glitch", "brat style"):

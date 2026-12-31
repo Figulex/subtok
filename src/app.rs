@@ -1,5 +1,5 @@
 //! Songs on disk, and the work that is done on them.
-use crate::{align, audio, beat, engine, lyrics, setup, split, whisper};
+use crate::{align, audio, beat, clips, engine, lyrics, same, setup, split, whisper};
 use anyhow::{anyhow, bail, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -34,6 +34,8 @@ pub struct Job {
 pub enum Pick {
     Listen,
     Text { text: String, duration: f64, name: String },
+    /// Lyrics and timing of a song that was edited before. `at` is where this sound starts in it.
+    Copy { from: String, at: f64 },
 }
 pub struct App {
     pub root: PathBuf,
@@ -46,6 +48,7 @@ pub struct App {
     pub picked: Condvar,
     pub files: Mutex<()>,
     pub export: Mutex<Option<crate::export::Export>>,
+    pub clips: clips::Clips,
 }
 
 pub fn now() -> u64 {
@@ -71,8 +74,10 @@ impl App {
                 settings[k] = v;
             }
         }
-        let app = App { root, settings: Mutex::new(settings), setup: Default::default(), stop_setup: Default::default(), job: Default::default(), stop_job: Default::default(), picks: Default::default(), picked: Condvar::new(), files: Mutex::new(()), export: Mutex::new(None) };
+        let app = App { root, settings: Mutex::new(settings), setup: Default::default(), stop_setup: Default::default(), job: Default::default(), stop_job: Default::default(), picks: Default::default(), picked: Condvar::new(), files: Mutex::new(()), export: Mutex::new(None), clips: Default::default() };
         app.tidy();
+        clips::tidy(&app);
+        let _ = fs::remove_dir_all(app.root.join("incoming"));
         Ok(Arc::new(app))
     }
     /// Removes imports that never finished, for example after the power went out.
@@ -181,7 +186,7 @@ impl App {
     /// A new song: `file` already lies in the folder of the song.
     pub fn import(self: &Arc<Self>, id: String, file: String, name: String, lang: String) -> Result<Value> {
         let dir = self.dir(&id)?;
-        let (sound, tags) = audio::decode(&dir.join(&file))?;
+        let (sound, tags) = self.read_sound(&dir.join(&file))?;
         let dur = sound.secs();
         if dur < 2.0 {
             bail!("This file is shorter than 2 seconds.");
@@ -192,6 +197,16 @@ impl App {
         let (title, artist) = guess(&name, &tags);
         let shown = if title.is_empty() { name.clone() } else { title.clone() };
         let song = json!({ "id": id, "name": shown, "title": title, "artist": artist, "file": file, "fileName": name, "duration": dur, "lang": lang, "created": now(), "edited": now(), "words": [] });
+        // Was this song edited before?
+        let marks = same::marks(&sound.mono(), sound.sr);
+        same::save(&dir.join("marks.bin"), &marks);
+        let twin = self.songs().into_iter().filter(|s| s["ready"] == true && s["words"].as_u64().unwrap_or(0) > 0).find_map(|s| {
+            let at = same::find(&marks, &self.marks_of(s["id"].as_str()?)?)?;
+            Some(json!({ "id": s["id"], "name": s["name"], "at": at }))
+        });
+        let ask_first = twin.is_some();
+        let mut answer = song.clone();
+        answer["twin"] = json!(twin);
         let (id2, id3, info, shown2) = (id.clone(), id.clone(), song.clone(), shown.clone());
         let lang2 = lang.clone();
         self.begin(&id, &shown2, &["Finding the BPM", "Splitting vocals from the music", "Writing down the words", "Choosing the lyrics", "Timing every word"], move |app| {
@@ -202,19 +217,34 @@ impl App {
             let b = beat::find(&audio::resample(&mono, sound.sr, 22050), 22050);
             app.step(0, "done", 1.0, &format!("{} BPM", b.bpm.round()))?;
             drop(mono);
+            let mut early = None;
+            if ask_first {
+                early = Some(app.wait_pick(&id2, 1)?);
+                if let Some(Pick::Copy { from, at }) = &early {
+                    let words = app.copy_words(from, *at, dur)?;
+                    for i in 1..5 {
+                        app.step(i, "done", 1.0, if i == 4 { "Copied" } else { "Not needed" })?;
+                    }
+                    let old = app.song(from)?;
+                    let mut s = info;
+                    // The beat of the old song fits this sound too, only moved.
+                    let per = 60.0 / old["bpm"].as_f64().unwrap_or(120.0);
+                    s["bpm"] = old["bpm"].clone();
+                    s["offset"] = json!((old["offset"].as_f64().unwrap_or(0.0) - at).rem_euclid(per));
+                    s["lang"] = old["lang"].clone();
+                    s["from"] = old["name"].clone();
+                    s["words"] = json!(words);
+                    s["ready"] = json!(true);
+                    s["edited"] = json!(now());
+                    save(&dir.join("song.json"), &s)?;
+                    return Ok(Some(format!("{} words came along from {}.", words.len(), old["name"].as_str().unwrap_or("the other song"))));
+                }
+            }
             app.split(1, &dir, sound.resampled(44100))?;
             let heard = app.hear(2, &id2, &lang2)?;
             // The user picks lyrics while the work above is running.
-            let pick = {
-                let mut p = app.picks.lock().unwrap();
-                loop {
-                    if let Some(v) = p.remove(&id2) {
-                        break v;
-                    }
-                    app.step(3, "ask", 0.0, "Your choice")?;
-                    p = app.picked.wait_timeout(p, std::time::Duration::from_millis(400)).unwrap().0;
-                }
-            };
+            let pick = app.wait_pick(&id2, 3)?;
+            drop(early);
             let (words, from, say) = app.place(3, 4, &id2, &heard.0, dur, pick)?;
             let mut s = info;
             s["bpm"] = json!(b.bpm);
@@ -229,7 +259,70 @@ impl App {
         }, move |app| {
             let _ = app.dir(&id3).map(fs::remove_dir_all);
         })?;
-        Ok(song)
+        Ok(answer)
+    }
+
+    /// The marks of a song. Songs from older versions get them the first time.
+    fn marks_of(&self, id: &str) -> Option<Vec<u32>> {
+        let d = self.dir(id).ok()?;
+        same::load(&d.join("marks.bin")).or_else(|| {
+            let s = self.song(id).ok()?;
+            let (x, _) = self.read_sound(&d.join(s["file"].as_str()?)).ok()?;
+            let m = same::marks(&x.mono(), x.sr);
+            same::save(&d.join("marks.bin"), &m);
+            Some(m)
+        })
+    }
+    fn wait_pick(&self, id: &str, step: usize) -> Result<Pick> {
+        let mut p = self.picks.lock().unwrap();
+        loop {
+            if let Some(v) = p.remove(id) {
+                return Ok(v);
+            }
+            self.step(step, "ask", 0.0, "Your choice")?;
+            p = self.picked.wait_timeout(p, std::time::Duration::from_millis(400)).unwrap().0;
+        }
+    }
+
+    /// Reads the sound of a file. What the program can't read itself goes through ffmpeg.
+    fn read_sound(&self, f: &Path) -> Result<(audio::Audio, audio::Tags)> {
+        audio::decode(f).or_else(|e| {
+            if !self.root.join(setup::FFMPEG).exists() {
+                return Err(e);
+            }
+            let wav = f.with_file_name("play.wav");
+            let ok = clips::tool(self, setup::FFMPEG).args(["-loglevel", "error", "-y", "-i"]).arg(f).args(["-map", "0:a:0", "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le"]).arg(&wav).status().is_ok_and(|s| s.success());
+            if ok { audio::decode(&wav) } else { let _ = fs::remove_file(&wav); Err(e) }
+        })
+    }
+
+    /// The words of another song, moved to where they are in this sound.
+    fn copy_words(&self, from: &str, at: f64, dur: f64) -> Result<Vec<Value>> {
+        let r = |v: f64| json!((v * 1000.0).round() / 1000.0);
+        let mut out: Vec<Value> = vec![];
+        for w in self.song(from)?["words"].as_array().into_iter().flatten() {
+            let (s, e) = (w["s"].as_f64().unwrap_or(0.0) - at, w["e"].as_f64().unwrap_or(0.0) - at);
+            if s < -0.05 || s > dur - 0.05 {
+                continue;
+            }
+            let mut w = w.clone();
+            w["s"] = r(s.max(0.0));
+            w["e"] = r(e.min(dur).max(s.max(0.0) + 0.02));
+            if out.is_empty() {
+                w["nl"] = json!(true);
+            }
+            out.push(w);
+        }
+        Ok(out)
+    }
+    /// Copied songs have no split vocals yet. Lyrics can't be matched without them.
+    fn need_voice(&self, id: &str, s: &Value) -> Result<()> {
+        let dir = self.dir(id)?;
+        if !dir.join("voice.wav").exists() {
+            let (x, _) = self.read_sound(&dir.join(s["file"].as_str().unwrap_or("")))?;
+            self.split(0, &dir, x.resampled(44100))?;
+        }
+        Ok(())
     }
 
     fn split(&self, i: usize, dir: &Path, sound: audio::Audio) -> Result<()> {
@@ -317,8 +410,11 @@ impl App {
         let title = s["name"].as_str().unwrap_or("").to_string();
         self.begin(&id.clone(), &title, steps, move |app| {
             let k = again.is_some() as usize;
+            app.need_voice(&id, &s)?;
+            let old = app.dir(&id)?.join("heard.json").exists();
             let heard: Vec<whisper::Heard> = match &again {
                 Some(l) => app.hear(0, &id, l)?.0,
+                None if !old => app.hear(0, &id, s["lang"].as_str().unwrap_or("auto"))?.0,
                 None => serde_json::from_value(load(&app.dir(&id)?.join("heard.json"))?["words"].take())?,
             };
             let was = matches!(pick, Pick::Text { .. });

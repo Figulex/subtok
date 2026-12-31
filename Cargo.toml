@@ -1,6 +1,6 @@
 [package]
 name = "subtok"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Turns a song into a word-by-word lyric video"
 
@@ -16,9 +16,9 @@ serde_json = "1"
 sha2 = "0.11.3"
 symphonia = { version = "0.6.1", features = ["all"] }
 tar = "0.4.47"
-tokio-util = "0.7.20"
+tokio-util = { version = "0.7.20", features = ["io"] }
 axum = "0.8"
-tokio = { version = "1", features = ["rt-multi-thread","macros","net","fs","time"] }
+tokio = { version = "1", features = ["rt-multi-thread","macros","net","fs","time","process"] }
 futures-util = "0.3"
 tower-http = { version = "0.7.1", features = ["fs"] }
 ureq = { version = "3.6.1", features = ["platform-verifier", "json"] }

@@ -9,9 +9,9 @@ Subtok makes word-by-word lyric videos for TikTok ("brat style" and other looks)
 
 ## Status
 **Part 1 is built:** import, BPM, vocal splitting, listening, online lyrics, word timing, editor, songs screen, settings, first-start download.
-**Part 2 is built:** Style, Effects and Video tabs, effects per word, saved styles, picking part of the song, export (MP4, transparent MOV, green MP4). The Clips tab is left out until part 3, and the background is one colour.
+**Part 2 is built:** Style, Effects and Video tabs, effects per word, saved styles, picking part of the song, export (MP4, transparent MOV, green MP4). 
+**Part 3 is built:** Clips tab (own files, Pixabay, Coverr, TikTok through yt-dlp), clips on the beat, transitions, Look and Camera (Handheld, VHS), a video as import, and recognising a song that was edited before. Not tried with a real Pixabay or Coverr key yet.
 **Still to do:**
-- Part 3: background clips.
 - Part 4: web version and phone version with sync.
 
 **First job on the owner's PC (RTX 4070 Super):** build, run, and import a song. Check in `%LOCALAPPDATA%\Subtok\log.txt` that the graphics card is really used: a line "graphics card failed..." means it fell back to the processor. Splitting uses DirectML, listening uses CUDA. Neither has ever run on a real card.
@@ -28,6 +28,8 @@ One process: a small axum server on 127.0.0.1:47831 plus a WebView2 window (tao 
 | `src/lyrics.rs` | LRCLIB search, LRC reading |
 | `src/align.rs` | matches lyrics to heard words, then CTC forced alignment for word times |
 | `ui/render.js` | draws one moment of the video on a canvas; preview and export share it, so change looks only here |
+| `src/clips.rs` | the clip library, video sites, yt-dlp |
+| `src/same.rs` | recognises the same recording, also a part of it |
 | `src/export.rs`, `fonts.rs` | feeds pictures from the window to ffmpeg, lists installed fonts |
 | `src/server.rs`, `window.rs` | API with a Host and `x-lyric` header guard, the window |
 
@@ -36,9 +38,11 @@ Things that were hard to find out:
 - whisper-cli gets relative paths with the data folder as working folder, so odd letters in the user name can't break it.
 - `-mc 0` for whisper stops it from repeating lines in songs.
 - `render.js` must give the same picture for the same time: no `Math.random`, no clock.
-- A song keeps its look in `view` (style, looks, shape, bg, pulse, trim) and word effects in the words (`fx`, `n`, `sp`, `c`, `z`). Saved styles are in the settings.
+- Clips: every video gets a light `preview.webm` for the editor. The export reads exact pictures from the original through `/api/clips/item/{id}/frames` (JPEGs in a row) and never uses a `<video>` element.
+- `view.clips` is a list of `{id, b, off, tr}`: length in beats, start inside the video, own transition. It starts on the last beat before the video starts and repeats when it is too short. `view.footage` is one video from start to end.
+- A song keeps its look in `view` (style, looks, shape, bg, pulse, trim, clips, footage, every, cut, grade) and word effects in the words (`fx`, `n`, `sp`, `c`, `z`). Saved styles are in the settings.
 - The .exe needs the manifest in `res/` (common controls v6), or it may not start.
-- `SUBTOK_DATA`, `SUBTOK_LYRICS` and `SUBTOK_MIRROR` change the data folder, lyrics site and download place for tests, and `SUBTOK_VIDEOS` the folder for videos. `SUBTOK_DEBUG_PORT` opens a port that lets the test drive the window. `--no-window` starts only the server.
+- `SUBTOK_DATA`, `SUBTOK_LYRICS` and `SUBTOK_MIRROR` change the data folder, lyrics site and download place for tests, and `SUBTOK_VIDEOS` the folder for videos. `SUBTOK_FIND` replaces the video sites. `SUBTOK_DEBUG_PORT` opens a port that lets the test drive the window. `--no-window` starts only the server.
 
 ## Tests
 `cargo test` for the logic. `tests/windows.py` drives the real window; GitHub Actions runs it on every push. Put `[accurate]` in a commit message to test the 3 GB model too. Never commit songs, lyrics or models.

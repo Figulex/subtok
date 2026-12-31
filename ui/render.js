@@ -129,6 +129,66 @@ const Render = (() => {
     return img;
   }
 
+  /** Turns the list of clips into moments in the song. They start on a beat, and begin again when the list is too short. */
+  function segments(V, { bpm, offset, from, to, duration, lib }) {
+    const dur = (id) => lib[id]?.dur || 5;
+    if (V.footage) return [{ id: V.footage, k: 0, st: 0, en: duration, off: 0, dur: dur(V.footage), tr: 'Cut', whole: true }];
+    const L = V.clips || []; if (!L.length) return [];
+    const beat = 60 / (bpm || 120), out = []; let t = offset + Math.floor((from - offset) / beat + 1e-3) * beat;
+    for (let i = 0; t < to - 1e-3 && i < 4000; i++) { const c = L[i % L.length], len = Math.max(1, c.b) * beat; out.push({ id: c.id, k: i % L.length, again: i >= L.length, st: t, en: t + len, off: c.off || 0, dur: dur(c.id), tr: i ? c.tr || V.cut?.kind || 'Cut' : 'Cut' }); t += len; }
+    return out;
+  }
+  const segAt = (S, t) => { let a = 0, b = S.length; while (a < b) { const m = (a + b) >> 1; if (S[m].st <= t + 1e-4) a = m + 1; else b = m; } return Math.max(0, a - 1); };
+  const cutLen = (V, s) => Math.min(V.cut?.len || 0.4, (s.en - s.st) * 0.6);
+  /** Which clips show at this moment, and how far the transition is. */
+  function scene(V, S, t) { if (!S.length || t > S[S.length - 1].en + 0.05) return null; const i = segAt(S, t), s = S[i], k = i && s.tr !== 'Cut' ? clamp((t - s.st) / cutLen(V, s), 0, 1) : 1; return { i, prev: k < 1 ? i - 1 : -1, k, kind: s.tr }; }
+
+  /** Noise that is made once. Moving it around makes it look alive, and it stays the same for the same moment. */
+  function noise() { if (pool.noise) return pool.noise; const c = (pool.noise = document.createElement('canvas')); c.width = c.height = 256; const x = c.getContext('2d'), d = x.createImageData(256, 256); for (let i = 0; i < 65536; i++) { const v = Math.floor(rnd(i * 0.731 + 3) * 256); d.data.set([v, v, v, 255], i * 4); } x.putImageData(d, 0, 0); return c; }
+  function grain(c, w, h, t, a, size) { const q = Math.floor(t * 24), s = size * w / 1080, ox = rnd(q) * 256, oy = rnd(q + 9) * 256; c.save(); c.globalAlpha = a; c.globalCompositeOperation = 'overlay'; c.imageSmoothingEnabled = false; c.scale(s, s); const p = c.createPattern(noise(), 'repeat'); c.translate(-ox, -oy); c.fillStyle = p; c.fillRect(0, 0, w / s + 256, h / s + 256); c.restore(); }
+
+  /** Everything behind the text. `p.media(i)` gives the picture of clip i at this moment. */
+  function backdrop(c, w, h, t, p) {
+    const V = p.view, G = V.grade || {}, sc = p.segs?.length ? scene(V, p.segs, t) : null, hand = (G.hand || 0) / 100, tape = (G.vhs || 0) / 100;
+    c.fillStyle = p.bg; c.fillRect(0, 0, w, h);
+    if (sc) {
+      const B = tape ? scratch('tape', w, h) : c, one = (i, a, o = {}) => {
+        const m = i >= 0 && p.media(i); if (!m || !m.w || a <= 0) return;
+        const r = Math.max(w / m.w, h / m.h), dw = m.w * r, dh = m.h * r;
+        B.save(); B.globalAlpha = a; if (o.blur > 0.3) B.filter = `blur(${o.blur.toFixed(1)}px)`;
+        B.translate(w / 2 + (o.x || 0) * w, h / 2);
+        // A slow, uneven sway, like holding a phone.
+        if (hand) { B.translate(hand * w * (0.015 * Math.sin(t * 1.3) + 0.008 * Math.sin(t * 2.9 + 1) + 0.003 * Math.sin(t * 6.1)), hand * w * (0.012 * Math.sin(t * 1.7 + 2) + 0.007 * Math.sin(t * 3.7) + 0.003 * Math.sin(t * 7.3))); B.rotate(hand * (0.9 * Math.sin(t * 0.9) + 0.4 * Math.sin(t * 2.3)) * Math.PI / 180); }
+        const z = (o.z || 1) * (1 + hand * 0.1) * (o.blur ? 1.06 : 1); B.scale(z, z); B.drawImage(m.img, -dw / 2, -dh / 2, dw, dh); B.restore();
+      };
+      const k = sc.k, e = 1 - (1 - k) ** 3, q = w * 0.05;
+      if (sc.prev < 0) one(sc.i, 1);
+      else if (sc.kind === 'Fade') { one(sc.prev, 1); one(sc.i, k); }
+      else if (sc.kind === 'Black') { B.fillStyle = '#000'; B.fillRect(0, 0, w, h); one(sc.prev, 1 - k * 2); one(sc.i, k * 2 - 1); }
+      else if (sc.kind === 'Slide') { one(sc.prev, 1, { x: -e }); one(sc.i, 1, { x: 1 - e }); }
+      else if (sc.kind === 'Zoom') { one(sc.prev, 1, { z: 1 + e * 0.9 }); one(sc.i, Math.min(1, k * 1.6), { z: 1 + (1 - e) * 0.7 }); }
+      else { one(sc.prev, 1, { blur: k * q }); one(sc.i, Math.min(1, k * 1.3), { blur: (1 - k) * q }); }
+      if (tape) {
+        // An old tape: soft, strong colours that run out to the side, and a little shaking.
+        const sw = Math.round(w / (1 + tape * 2.4)), sh = Math.round(h / (1 + tape * 0.8)), S = scratch('soft', sw, sh); S.filter = `saturate(${1 + tape * 0.7}) contrast(${1 - tape * 0.12})`; S.drawImage(B.canvas, 0, 0, sw, sh); S.filter = 'none';
+        const jx = tape * w * 0.0025 * Math.sin(Math.floor(t * 14) * 2.7), d = tape * w * 0.007; c.imageSmoothingEnabled = true;
+        c.fillStyle = '#000'; c.fillRect(0, 0, w, h);
+        [['#ff0000', -d], ['#00ff00', 0], ['#0000ff', d]].forEach(([col, dx], n) => { const T = scratch('run', sw, sh); T.drawImage(S.canvas, 0, 0); T.globalCompositeOperation = 'multiply'; T.fillStyle = col; T.fillRect(0, 0, sw, sh); T.globalCompositeOperation = 'source-over'; c.globalCompositeOperation = n ? 'lighter' : 'source-over'; c.drawImage(T.canvas, -d - 2 + jx + dx, 0, w + 2 * d + 4, h); });
+        c.globalCompositeOperation = 'source-over';
+      }
+    }
+    if (G.tint) { c.save(); c.globalCompositeOperation = 'multiply'; c.globalAlpha = G.tint / 100; c.fillStyle = '#5d88c4'; c.fillRect(0, 0, w, h); c.restore(); }
+    if (G.dark) { c.fillStyle = `rgba(0,0,0,${G.dark / 100 * 0.85})`; c.fillRect(0, 0, w, h); }
+    if (tape) {
+      const st = Math.max(2, Math.round(h / 480)); c.fillStyle = `rgba(0,0,0,${0.22 * tape})`; for (let y = 0; y < h; y += st * 2) c.fillRect(0, y, w, st);
+      grain(c, w, h, t, 0.3 * tape, 3.2);
+      // The band of noise that travels over the picture, and the torn edge at the bottom.
+      const y = ((t * 0.17) % 1.3 - 0.15) * h, q = Math.floor(t * 24); c.save(); c.globalAlpha = 0.35 * tape; c.fillStyle = '#fff'; for (let n = 0; n < 14; n++) c.fillRect(rnd(q + n) * w, y + rnd(q + n + 30) * h * 0.035, w * (0.02 + 0.12 * rnd(q + n + 60)), Math.max(1, h * 0.0016)); for (let n = 0; n < 10; n++) c.fillRect(rnd(q + n + 90) * w, h * (0.985 + 0.013 * rnd(q + n + 120)), w * 0.2 * rnd(q + n + 150), Math.max(1, h * 0.0018)); c.restore();
+      if (G.stamp) { const f = w * 0.042; c.font = `${f}px 'Courier Prime', 'Courier New', monospace`; c.textAlign = 'left'; c.textBaseline = 'alphabetic'; c.fillStyle = '#ffffffd8'; c.shadowColor = '#000'; c.shadowBlur = f * 0.15; const y0 = h * (h > w * 1.2 ? 0.76 : 0.92), m = (21 * 60 + 14) * 60 + Math.floor(t), two = (v) => String(v).padStart(2, '0'); c.fillText(`PM ${Math.floor(m / 3600) - 12}:${two(Math.floor(m / 60) % 60)}:${two(m % 60)}`, w * 0.07, y0 - f * 1.2); c.fillText(G.date || 'DEC 31 1998', w * 0.07, y0); c.shadowColor = 'transparent'; c.shadowBlur = 0; }
+    }
+    if (G.grain) grain(c, w, h, t, G.grain / 100 * 0.45, 1.6);
+  }
+
   /**
    * p: { W, K, plan, pulse, bpm, offset, bg, narrow }. mode: 'full', 'alpha' (nothing behind the text) or 'green'.
    * Gives back the layout, so the editor knows where the words are.
@@ -136,7 +196,10 @@ const Render = (() => {
   function draw(c, w, h, t, p, mode = 'full') {
     const { W, K, plan: pl } = p, P = p.pulse || {}, gap = (60 / p.bpm) * (P.every || 2), into = (((t - p.offset) % gap) + gap) % gap, kick = Math.exp(-into / 0.12);
     c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.filter = 'none'; c.globalCompositeOperation = 'source-over';
-    if (mode === 'alpha') c.clearRect(0, 0, w, h); else { c.fillStyle = mode === 'green' ? '#00b140' : p.bg; c.fillRect(0, 0, w, h); }
+    if (mode === 'alpha') c.clearRect(0, 0, w, h); else if (mode === 'green' || !p.view) { c.fillStyle = mode === 'green' ? '#00b140' : p.bg; c.fillRect(0, 0, w, h); }
+    // Beat effects move everything that is on screen.
+    const shake = (over) => { if (P.Zoom) { const z = 1 + kick * (P.n || 5) * 0.012; c.translate(w / 2, h / 2); c.scale(z, z); c.translate(-w / 2, -h / 2); } if (P.Shake) { const q = Math.floor(t * 30) * 17, a = kick * (P.n || 5) * 0.004 * w; if (over) { const z = 1 + (P.n || 5) * 0.009; c.translate(w / 2, h / 2); c.scale(z, z); c.translate(-w / 2, -h / 2); } c.translate((rnd(q) - 0.5) * a * 2, (rnd(q + 5) - 0.5) * a * 2); } };
+    if (mode === 'full' && p.view) { const moving = (P.Zoom || P.Shake) && kick > 0.004 && p.segs?.length; if (moving) { const B = scratch('back', w, h); backdrop(B, w, h, t, p); c.save(); shake(true); c.drawImage(B.canvas, 0, 0); c.restore(); } else backdrop(c, w, h, t, p); }
     const s = screenAt(pl, t); let box = null;
     if (s) {
       const L = scratch('text', w, h), lay = (box = layout(L, s, W, K, w, h, p.narrow)), all = together(K);
@@ -159,10 +222,7 @@ const Render = (() => {
         lay.items.forEach((it) => one(it));
         if (k > 0.25) { const T = scratch('slice', w, h); T.drawImage(L.canvas, 0, 0); L.setTransform(1, 0, 0, 1, 0, 0); const q = Math.floor(t * 24) * 13; for (let z = 0; z < 4; z++) { const hh = Math.max(2, Math.round(lay.fs * (0.08 + 0.2 * rnd(q + z)))), y = Math.round(lay.top + K.y * h + rnd(q + z + 40) * lay.h), dx = Math.round((rnd(q + z + 80) - 0.5) * lay.fs * 0.9 * k); L.clearRect(0, y, w, hh); L.drawImage(T.canvas, 0, y, w, hh, dx, y, w, hh); } }
       } else lay.items.forEach((it) => one(it));
-      // Beat effects move everything that is on screen.
-      c.save();
-      if (P.Zoom) { const z = 1 + kick * (P.n || 5) * 0.012; c.translate(w / 2, h / 2); c.scale(z, z); c.translate(-w / 2, -h / 2); }
-      if (P.Shake) { const q = Math.floor(t * 30) * 17, a = kick * (P.n || 5) * 0.004 * w; c.translate((rnd(q) - 0.5) * a * 2, (rnd(q + 5) - 0.5) * a * 2); }
+      c.save(); shake(false);
       if (K.fx === 'Pixelated') { const sw = Math.max(16, Math.round(500 / (1 + 0.6 * K.fxN))), sh = Math.round((sw * h) / w), q = scratch('small', sw, sh); q.imageSmoothingQuality = 'medium'; q.drawImage(L.canvas, 0, 0, sw, sh); c.imageSmoothingEnabled = false; c.drawImage(q.canvas, 0, 0, w, h); c.imageSmoothingEnabled = true; }
       else if (K.fx === 'Compressed') { const sw = 8 * Math.round((410 - 27 * K.fxN) / 8), sh = 8 * Math.round((sw * h) / w / 8), q = scratch('crush', sw, sh, true); q.imageSmoothingQuality = 'medium'; q.drawImage(L.canvas, 0, 0, sw, sh); const img = q.getImageData(0, 0, sw, sh); q.putImageData(crush(img, 6 + K.fxN * 7), 0, 0); c.imageSmoothingEnabled = true; c.drawImage(q.canvas, 0, 0, w, h); }
       else { if (K.fx === 'Blurry') c.filter = `blur(${(K.fxN * 0.0009 * w).toFixed(2)}px)`; c.drawImage(L.canvas, 0, 0); c.filter = 'none'; }
@@ -171,5 +231,5 @@ const Render = (() => {
     if (P.Flash && mode === 'full') { let g = gap; while (g < 1 / 3) g += gap; const k = Math.exp(-((((t - p.offset) % g) + g) % g) / 0.11) * (P.n || 5) * 0.085; if (k > 0.004) { c.fillStyle = `rgba(255,255,255,${Math.min(0.85, k)})`; c.fillRect(0, 0, w, h); } }
     return box;
   }
-  return { STYLES, LOOKS, plain, plan, screenAt, draw, together, alignOf, caseOf, fontOf, recase };
+  return { segments, segAt, scene, cutLen, STYLES, LOOKS, plain, plan, screenAt, draw, together, alignOf, caseOf, fontOf, recase };
 })();

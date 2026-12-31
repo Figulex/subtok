@@ -1,5 +1,5 @@
 //! The little web server behind the window. It only listens on this computer.
-use crate::{app::{self, App, Pick}, audio, beat, export, fonts, lyrics, setup};
+use crate::{app::{self, App, Pick}, audio, beat, clips, export, fonts, lyrics, setup};
 use axum::{
     body::Body,
     extract::{Path as P, Query, Request, State},
@@ -67,12 +67,24 @@ pub fn router(app: Arc<App>, port: u16, raise: Arc<dyn Fn() + Send + Sync>) -> R
             crate::window::browse(setup::RUNTIME);
             Json(json!({ "link": setup::RUNTIME }))
         }))
+        .route("/api/clips", get(clip_list))
+        .route("/api/clips/file", post(clip_file))
+        .route("/api/clips/take", post(|State(a): S, Json(v): Json<Value>| async move { let k: Vec<String> = serde_json::from_value(v["keys"].clone()).unwrap_or_default(); clips::take(&a, &k); Json(json!({})) }))
+        .route("/api/clips/links", post(clip_links))
+        .route("/api/clips/search", get(clip_search))
+        .route("/api/clips/tiktok", get(clip_tiktok).post(clip_tool))
+        .route("/api/clips/picture", get(clip_picture))
+        .route("/api/clips/item/{id}", axum::routing::delete(clip_delete).post(clip_rename))
+        .route("/api/clips/item/{id}/preview", get(|State(a): S, P(id): P<String>, h: HeaderMap| async move { serve(clips::path(&a, &id)?.join("preview.webm"), h).await }))
+        .route("/api/clips/item/{id}/thumb", get(|State(a): S, P(id): P<String>, h: HeaderMap| async move { serve(clips::path(&a, &id)?.join("thumb.jpg"), h).await }))
+        .route("/api/clips/item/{id}/frames", get(clip_frames))
         .route("/api/fonts", get(|| async { Json(json!(tokio::task::spawn_blocking(fonts::list).await.unwrap_or_else(|_| fonts::list()))) }))
         .route("/api/songs/{id}/export", post(export_start))
         .route("/api/export/frame", post(export_frame))
         .route("/api/export/done", post(export_done))
         .route("/api/export", axum::routing::delete(export_stop))
         .route("/api/show-video", post(show_video))
+        .route("/api/open", post(open_page))
         .route("/api/state", get(state))
         .route("/api/settings", post(settings))
         .route("/api/setup", post(start_setup).delete(stop_setup))
@@ -98,7 +110,7 @@ async fn state(State(a): S) -> R<Json<Value>> {
         json!({
             "songs": b.songs(), "settings": *b.settings.lock().unwrap(), "ready": setup::ready(&b.root, &b.model()),
             "setup": *b.setup.lock().unwrap(), "sizes": setup::sizes(&b.root), "nvidia": setup::nvidia(), "runtime": setup::runtime(), "saver": b.root.join(setup::FFMPEG).exists(), "videos": export::folder().display().to_string(), "folder": b.root.display().to_string(),
-            "have": { "quick": setup::ready(&b.root, "quick"), "accurate": setup::ready(&b.root, "accurate") },
+            "tiktok": b.root.join(clips::YTDLP).exists(), "have": { "quick": setup::ready(&b.root, "quick"), "accurate": setup::ready(&b.root, "accurate") },
             "version": env!("CARGO_PKG_VERSION"), "job": *b.job.lock().unwrap(),
         })
     })
@@ -107,7 +119,7 @@ async fn state(State(a): S) -> R<Json<Value>> {
 }
 async fn settings(State(a): S, Json(v): Json<Value>) -> R<Json<Value>> {
     a.change_settings(|s| {
-        for k in ["tint", "gpu", "volume", "lang", "model", "styles", "save"] {
+        for k in ["tint", "gpu", "volume", "lang", "model", "styles", "save", "keys"] {
             if let Some(x) = v.get(k) {
                 s[k] = x.clone();
             }
@@ -169,6 +181,9 @@ async fn search(State(_): S, Query(q): Q) -> R<Json<Value>> {
     Ok(Json(json!(tokio::task::spawn_blocking(move || lyrics::search(&t, &r, d)).await??)))
 }
 fn read_pick(v: &Value) -> Pick {
+    if let Some(f) = v["copy"].as_str() {
+        return Pick::Copy { from: f.into(), at: v["at"].as_f64().unwrap_or(0.0) };
+    }
     match v["text"].as_str() {
         Some(t) if !t.trim().is_empty() => Pick::Text { text: t.into(), duration: v["duration"].as_f64().unwrap_or(0.0), name: v["name"].as_str().unwrap_or("your text").into() },
         _ => Pick::Listen,
@@ -226,6 +241,77 @@ async fn copy(State(a): S, P(id): P<String>) -> R<Json<Value>> {
 async fn peaks(State(a): S, P(id): P<String>) -> R<Json<Value>> {
     Ok(Json(app::load(&a.dir(&id)?.join("peaks.json"))?))
 }
+async fn clip_list(State(a): S) -> R<Json<Value>> {
+    Ok(Json(tokio::task::spawn_blocking(move || json!({ "items": clips::list(&a), "busy": *a.clips.busy.lock().unwrap() })).await?))
+}
+async fn clip_file(State(a): S, Query(q): Q, body: Body) -> R<Json<Value>> {
+    let name = q.get("name").cloned().unwrap_or_else(|| "video.mp4".into());
+    let dir = a.root.join("incoming");
+    std::fs::create_dir_all(&dir)?;
+    let tmp = dir.join(format!("{}-{:x}", app::now(), name.len() * 7919 + name.bytes().map(|b| b as usize).sum::<usize>()));
+    let mut f = tokio::fs::File::create(&tmp).await?;
+    let mut s = body.into_data_stream();
+    while let Some(c) = s.next().await {
+        f.write_all(&c?).await?;
+    }
+    f.flush().await?;
+    drop(f);
+    let t = tmp.clone();
+    let r = tokio::task::spawn_blocking(move || clips::add_file(&a, &t, &name)).await?;
+    let _ = std::fs::remove_file(tmp);
+    Ok(Json(r?))
+}
+async fn clip_links(State(a): S, Json(v): Json<Value>) -> R<Json<Value>> {
+    Ok(Json(json!({ "count": clips::take_links(&a, v["text"].as_str().unwrap_or(""))? })))
+}
+async fn clip_search(State(a): S, Query(q): Q) -> R<Json<Value>> {
+    let g = |k: &str| q.get(k).cloned().unwrap_or_default();
+    let (site, text, page) = (if g("site") == "coverr" { "coverr" } else { "pixabay" }, g("q"), g("page").parse().unwrap_or(0));
+    Ok(Json(tokio::task::spawn_blocking(move || clips::search(&a, site, &text, page)).await??))
+}
+async fn clip_tiktok(State(a): S, Query(q): Q) -> R<Json<Value>> {
+    let who = q.get("who").cloned().unwrap_or_default();
+    Ok(Json(tokio::task::spawn_blocking(move || clips::tiktok(&a, &who)).await??))
+}
+async fn clip_tool(State(a): S) -> R<Json<Value>> {
+    tokio::task::spawn_blocking(move || clips::get_ytdlp(&a)).await??;
+    Ok(Json(json!({})))
+}
+async fn clip_picture(State(a): S, Query(q): Q) -> R<Response> {
+    let k = q.get("key").cloned().unwrap_or_default();
+    let d = tokio::task::spawn_blocking(move || clips::picture(&a, &k)).await??;
+    let kind = if d.starts_with(b"\x89PNG") { "image/png" } else if d.starts_with(b"RIFF") { "image/webp" } else { "image/jpeg" };
+    Ok(([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "max-age=86400")], d).into_response())
+}
+async fn clip_delete(State(a): S, P(id): P<String>) -> R<Json<Value>> {
+    std::fs::remove_dir_all(clips::path(&a, &id)?)?;
+    Ok(Json(json!({})))
+}
+async fn clip_rename(State(a): S, P(id): P<String>, Json(v): Json<Value>) -> R<Json<Value>> {
+    let mut c = clips::info(&a, &id)?;
+    if let Some(n) = v["name"].as_str().map(str::trim).filter(|n| !n.is_empty()) {
+        c["name"] = json!(n);
+        app::save(&clips::path(&a, &id)?.join("clip.json"), &c)?;
+    }
+    Ok(Json(c))
+}
+/// Pictures of a video for the export, one JPEG after the other, cut to the size of the new video.
+async fn clip_frames(State(a): S, P(id): P<String>, Query(q): Q) -> R<Response> {
+    let c = clips::info(&a, &id)?;
+    let g = |k: &str| q.get(k).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+    let (w, h, fps, n, dur) = (g("w") as u32, g("h") as u32, g("fps") as u32, g("n") as u32, c["dur"].as_f64().unwrap_or(1.0).max(0.1));
+    if !(16..=4096).contains(&w) || !(16..=4096).contains(&h) || !(1..=60).contains(&fps) || n == 0 || n > 60 * 60 * 20 {
+        return Err(anyhow::anyhow!("bad frames").into());
+    }
+    let mut cmd = tokio::process::Command::from(clips::tool(&a, setup::FFMPEG));
+    // A short video starts again from its beginning.
+    cmd.args(["-loglevel", "error", "-stream_loop", "-1", "-ss", &format!("{:.4}", g("start").rem_euclid(dur)), "-i"]).arg(clips::path(&a, &id)?.join(c["file"].as_str().unwrap_or("")));
+    cmd.args(["-map", "0:v:0", "-an", "-vf", &format!("fps={fps},scale={w}:{h}:force_original_aspect_ratio=increase:out_color_matrix=bt601:out_range=pc,crop={w}:{h}"), "-frames:v", &n.to_string(), "-c:v", "mjpeg", "-pix_fmt", "yuvj420p", "-q:v", "2", "-f", "image2pipe", "pipe:1"]);
+    let mut p = cmd.stdout(std::process::Stdio::piped()).kill_on_drop(true).spawn()?;
+    let out = p.stdout.take().ok_or_else(|| anyhow::anyhow!("no pictures"))?;
+    let s = tokio_util::io::ReaderStream::with_capacity(out, 1 << 18).map(move |x| { let _keep = &p; x });
+    Ok(([(header::CONTENT_TYPE, "application/octet-stream")], Body::from_stream(s)).into_response())
+}
 async fn export_start(State(a): S, P(id): P<String>, Json(v): Json<Value>) -> R<Json<Value>> {
     export::start(&a, &id, &v)?;
     Ok(Json(json!({})))
@@ -243,6 +329,20 @@ async fn export_done(State(a): S) -> R<Json<Value>> {
 async fn export_stop(State(a): S) -> Json<Value> {
     let _ = tokio::task::spawn_blocking(move || a.export.lock().unwrap().take()).await;
     Json(json!({}))
+}
+/// Opens one of a few known pages in the user's browser, or the page a clip came from.
+async fn open_page(State(a): S, Json(v): Json<Value>) -> R<Json<Value>> {
+    let url = match v["what"].as_str().unwrap_or("") {
+        "pixabay" => "https://pixabay.com/api/docs/".to_string(),
+        "coverr" => "https://coverr.co/developers".into(),
+        "coverr-home" => "https://coverr.co/?utm_source=subtok&utm_medium=referral".into(),
+        id => clips::info(&a, id)?["page"].as_str().filter(|p| ["https://pixabay.com/", "https://coverr.co/", "https://www.tiktok.com/", "https://vm.tiktok.com/"].iter().any(|s| p.starts_with(s)) && !p.contains(['"', ' '])).unwrap_or("").into(),
+    };
+    #[cfg(windows)]
+    if !url.is_empty() {
+        crate::window::browse(&url);
+    }
+    Ok(Json(json!({ "url": url })))
 }
 /// Opens the folder with the saved videos.
 async fn show_video() -> Json<Value> {
