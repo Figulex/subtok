@@ -500,7 +500,7 @@ function editorScreen(id, say) {
     const reader = (i) => {
       const s = segs[i], first = Math.max(0, Math.ceil((s.st - a) * fps - 1e-6)), next = segs[i + 1], end = Math.min(b, s.en + (next && next.tr !== 'Cut' ? Render.cutLen(V, next) : 0)), n = Math.max(1, Math.ceil((end - a) * fps) - first + 2);
       const o = { count: -1, bmp: null, buf: new Uint8Array(0), stop: new AbortController(), done: false };
-      const src = fetch(`/api/clips/item/${s.id}/frames?` + new URLSearchParams({ w, h: hh, fps, n, start: s.off + a + first / fps - s.st }), { signal: o.stop.signal }).then((r) => { if (!r.ok) throw new Error(`I can't read the video "${VID.by[s.id]?.name || ''}".`); return r.body.getReader(); }); src.catch(() => {});
+      const src = fetch(`/api/clips/item/${s.id}/frames?` + new URLSearchParams({ w, h: hh, fps, n, start: Math.max(0, s.off + a + first / fps - s.st) }), { signal: o.stop.signal }).then((r) => { if (!r.ok) throw new Error(`I can't read the video "${VID.by[s.id]?.name || ''}".`); return r.body.getReader(); }); src.catch(() => {});
       const pull = async () => {
         let from = 2;
         for (;;) {
@@ -510,7 +510,7 @@ function editorScreen(id, say) {
           const m = new Uint8Array(o.buf.length + r.value.length); m.set(o.buf); m.set(r.value, o.buf.length); o.buf = m;
         }
       };
-      o.at = async (f) => { while (o.count < f - first && !o.done) { const x = await pull(); if (!x) { o.done = true; break; } o.bmp?.close(); o.bmp = x; o.count++; } if (!o.bmp) throw new Error(`I can't read the video "${VID.by[s.id]?.name || ''}".`); };
+      o.at = async (f) => { while (o.count < Math.max(0, f - first) && !o.done) { const x = await pull(); if (!x) { o.done = true; break; } o.bmp?.close(); o.bmp = x; o.count++; } if (!o.bmp) throw new Error(`I can't read the video "${VID.by[s.id]?.name || ''}".`); };
       return o;
     };
     return {
