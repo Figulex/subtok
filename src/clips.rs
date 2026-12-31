@@ -448,7 +448,8 @@ pub fn tiktok(app: &App, who: &str) -> Result<Value> {
         let id = h["id"].as_str().unwrap_or("").to_string();
         if id.is_empty() { continue; }
         let key = format!("tiktok:{id}");
-        let title: String = h["title"].as_str().or(h["description"].as_str()).unwrap_or("video").chars().take(80).collect();
+        // Many videos have no text at all.
+        let title: String = [&h["title"], &h["description"]].iter().filter_map(|t| t.as_str()).map(str::trim).find(|t| !t.is_empty()).unwrap_or("Video without a title").chars().take(80).collect();
         let thumb = h["thumbnails"].as_array().and_then(|t| t.last()).and_then(|t| t["url"].as_str()).unwrap_or("").to_string();
         let f = Found { url: format!("https://www.tiktok.com/@{name}/video/{id}"), name: title.clone(), from: format!("@{name} on TikTok"), page: format!("https://www.tiktok.com/@{name}/video/{id}"), thumb };
         out.push(json!({ "key": key, "name": title, "from": f.from, "dur": h["duration"] }));
