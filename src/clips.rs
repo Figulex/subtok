@@ -370,7 +370,11 @@ fn tiktok_one(app: &Arc<App>, key: String, f: Found, meta: Value) {
         let mut c = tool(app, YTDLP);
         c.args(["--no-playlist", "--no-warnings", "--ignore-config", "--newline", "--no-mtime", "--max-filesize", "800M", "-f", "b[vcodec^=h264]/bv*[vcodec^=h264]+ba/b", "-o", "clip.%(ext)s", "-P"]).arg(d).arg("--ffmpeg-location").arg(app.root.join(setup::FFMPEG)).arg("--").arg(&f.url).stdout(Stdio::piped()).stderr(fs::File::create(d.join("log.txt"))?);
         let mut p = c.spawn().map_err(|e| anyhow!("The TikTok helper could not start: {e}"))?;
-        for l in BufReader::new(p.stdout.take().unwrap()).lines().map_while(std::result::Result::ok) {
+        // Read as bytes: a folder name with a letter like ü is not always UTF-8 here, and a closed pipe would stop the download.
+        let (mut rd, mut raw) = (BufReader::new(p.stdout.take().unwrap()), vec![]);
+        while rd.read_until(b'\n', &mut raw).unwrap_or(0) > 0 {
+            let l = String::from_utf8_lossy(&raw).to_string();
+            raw.clear();
             if let Some(v) = l.split_whitespace().find_map(|w| w.strip_suffix('%')?.parse::<f32>().ok()) {
                 note(app, &key, |b| b.pct = v / 100.0 * 0.88);
             }

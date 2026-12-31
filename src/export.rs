@@ -67,11 +67,13 @@ pub fn start(app: &App, id: &str, v: &Value) -> Result<()> {
         c.args(["-ss", &format!("{a:.3}"), "-t", &len, "-i"]).arg(app.dir(id)?.join(song["file"].as_str().unwrap_or("")));
         c.args(["-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "256k", "-ar", "48000"]);
     }
+    // Grain and VHS noise would make huge files, so there is a limit that still looks clean.
+    let limit = (f64::from(w * h) * if fps > 30 { 14.0 } else { 9.0 } / 1000.0) as u32 + 2000;
     if kind == "alpha" {
         // ProRes 4444 keeps the see-through part, and editing programs know it.
         c.args(["-vf", "scale=out_color_matrix=bt709:out_range=tv", "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le", "-vendor", "apl0"]);
     } else {
-        c.args(["-vf", "scale=out_color_matrix=bt709:out_range=tv", "-c:v", "libx264", "-preset", "fast", "-crf", "16", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]);
+        c.args(["-vf", "scale=out_color_matrix=bt709:out_range=tv", "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-maxrate", &format!("{limit}k"), "-bufsize", &format!("{}k", limit * 2), "-pix_fmt", "yuv420p", "-movflags", "+faststart"]);
     }
     c.args(["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-t", &len]).arg(&part);
     c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(fs::File::create(app.root.join("export-log.txt"))?);
