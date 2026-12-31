@@ -169,6 +169,15 @@ def main():
             try:  # TikTok often blocks test machines, so this doesn't count
                 hits = api("clips/tiktok?who=tiktok")
                 print("INFO  TikTok list:", len(hits), "videos")
+                req = urllib.request.Request(API + "clips/take", data=json.dumps({"keys": [hits[-1]["key"]]}).encode(), headers={"x-lyric": "1", "content-type": "application/json"})
+                urllib.request.urlopen(req).read()
+                for _ in range(90):
+                    time.sleep(1)
+                    c = api("clips")
+                    if not any(not b["error"] for b in c["busy"]):
+                        break
+                got = [i for i in c["items"] if i["key"] == hits[-1]["key"]]
+                print("INFO  TikTok download:", f"{got[0]['dur']} s of video" if got else c["busy"])
             except Exception as e:
                 print("INFO  TikTok list:", getattr(e, "read", lambda: e)())
 
