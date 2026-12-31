@@ -1,15 +1,15 @@
 name: Screen recording
 
-# Started by hand: records Subtok while it searches a real TikTok hashtag.
+# Started by hand: records Subtok while it searches TikTok.
 on:
   workflow_dispatch:
     inputs:
       run:
         description: Number of the Windows run to take the program from
         required: true
-      hashtag:
-        description: Hashtag to search
-        default: digitalcamera
+      search:
+        description: "What to search: #hashtag or @creator"
+        required: true
 
 permissions:
   contents: read
@@ -39,5 +39,5 @@ jobs:
         shell: pwsh
         env:
           PYTHONUTF8: "1"
-          TAG: ${{ inputs.hashtag }}
-        run: python tests/record.py out/Subtok/Subtok.exe rec $env:TAG
+          TAG: ${{ inputs.search }}
+        run: python tests/record.py out/Subtok/Subtok.exe rec "$env:TAG"

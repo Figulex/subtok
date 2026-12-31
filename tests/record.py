@@ -1,13 +1,15 @@
-"""Records the screen while the real Subtok searches a real TikTok hashtag, with a real mouse.
+"""Records the screen while the real Subtok searches TikTok, with a real mouse.
 
-python tests/record.py path/to/Subtok.exe out-folder hashtag
+python tests/record.py path/to/Subtok.exe out-folder "#hashtag" (or "@creator")
 It never answers a sign-in or a human check: then it stops and says so.
 """
 import base64, ctypes, json, os, subprocess, sys, time, traceback, urllib.request
 from ctypes import wintypes
 from pathlib import Path
 
-EXE, OUT, TAG = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), sys.argv[3].lstrip("#")
+EXE, OUT, TAG = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), sys.argv[3]
+CREATOR = TAG.startswith("@")
+TAG = TAG.lstrip("#@")
 API = "http://127.0.0.1:47831/api/"
 SONG = "https://raw.githubusercontent.com/librosa/data/main/audio/Karissa_Hobbs_-_Lets_Go_Fishin.hq.ogg"
 OUT.mkdir(parents=True, exist_ok=True)
@@ -89,42 +91,50 @@ def main():
             ff = next(data.rglob("ffmpeg.exe"))
             log = open(OUT / "ffmpeg.txt", "w")
             rec = subprocess.Popen([str(ff), "-y", "-f", "gdigrab", "-framerate", "20", "-i", "desktop", "-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "25", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(OUT / "recording.mp4")], stdin=subprocess.PIPE, stdout=log, stderr=log)
+            began = time.time()
             time.sleep(2)
             tap(page, page.locator(".rail button", has_text="Clips"))
             tap(page, page.get_by_role("button", name="TikTok", exact=True))
             tap(page, page.get_by_text("allow others to use them"))
-            box = page.locator('input[aria-label="Hashtag"]')
+            if CREATOR:
+                tap(page, page.get_by_role("button", name="Creator", exact=True))
+            box = page.locator('input[aria-label="TikTok creator\'s name"]' if CREATOR else 'input[aria-label="Hashtag"]')
             tap(page, box)
-            box.press_sequentially("#" + TAG, delay=130)
+            box.press_sequentially(("@" if CREATOR else "#") + TAG, delay=130)
             time.sleep(0.4)
-            tap(page, page.get_by_role("button", name="Find", exact=True))
-            t = time.time()
-            while time.time() - t < 45 and not api("clips/hashtag")["hits"]:
-                time.sleep(0.5)
-            hits = api("clips/hashtag")["hits"]
-            print("INFO  hashtag videos:", len(hits), f"after {time.time() - t:.0f} s", flush=True)
+            t, hits = time.time(), []
+            if CREATOR:
+                with page.expect_response(lambda r: "clips/tiktok?" in r.url, timeout=90000) as r:
+                    tap(page, page.get_by_role("button", name="List videos"))
+                hits = r.value.json() if r.value.ok else []
+                if not hits:
+                    print("INFO  answer:", r.value.text()[:300])
+            else:
+                tap(page, page.get_by_role("button", name="Find", exact=True))
+                while time.time() - t < 45 and not hits:
+                    time.sleep(0.5)
+                    hits = api("clips/hashtag")["hits"]
+            print("INFO  videos in the list:", len(hits), f"after {time.time() - t:.0f} s", flush=True)
             if not hits:
+                time.sleep(2)
                 picture("no-list")
                 print("STOP  TikTok showed no list. See the picture.")
                 return
-            time.sleep(4)
-            tiles = page.locator(".vids .vt button")
-            got = 0
-            for n in range(min(8, tiles.count())):
-                key = api("clips/hashtag")["hits"][n]["key"]
-                tap(page, tiles.nth(n))
+            time.sleep(3)
+            tiles, start = page.locator(".vids .vt > button:first-child"), time.time()
+            print("INFO  times:", "clicking at", round(start - began, 1), flush=True)
+            have = lambda: {i["key"] for i in api("clips")["items"]}
+            nxt = 0
+            while len(have()) < 3 and nxt < min(8, len(hits)):
+                for n in range(nxt, min(nxt + 3 - len(have()), len(hits))):
+                    tap(page, tiles.nth(n))
+                    print("INFO  click", n, hits[n]["name"][:60], "|", hits[n]["dur"] if "dur" in hits[n] else "", round(time.time() - began, 1), flush=True)
+                    nxt = n + 1
                 t = time.time()
-                while time.time() - t < 90:
-                    c = api("clips")
-                    if any(i["key"] == key for i in c["items"]) or any(q["key"] == key and q["error"] for q in c["busy"]):
-                        break
+                while time.time() - t < 240 and any(not q["error"] for q in api("clips")["busy"]):
                     time.sleep(0.4)
-                ok = any(i["key"] == key for i in api("clips")["items"])
-                print("INFO  download", n, "ok" if ok else [q["error"] for q in api("clips")["busy"]], f"{time.time() - t:.0f} s", flush=True)
-                time.sleep(1.2)
-                got += ok
-                if got == 3:
-                    break
+                print("INFO  ready:", len(have()), [q["error"] for q in api("clips")["busy"]], round(time.time() - began, 1), flush=True)
+            time.sleep(1.5)
             for m in range(tiles.count()):
                 v = page.locator(".vids .vt").nth(m)
                 if v.locator(".mark").count() and "on" not in (v.get_attribute("class") or "").split():
@@ -132,7 +142,7 @@ def main():
             tap(page, page.get_by_role("button", name="Fill the video with"))
             time.sleep(1.5)
             tap(page, page.get_by_role("button", name="Play", exact=True))
-            time.sleep(9)
+            time.sleep(14)
             picture("end")
     finally:
         if rec:
