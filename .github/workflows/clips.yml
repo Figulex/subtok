@@ -1,0 +1,50 @@
+name: Get clips
+
+# Started by hand: gets a few public videos of one TikTok creator. Only for creators who allow it.
+on:
+  workflow_dispatch:
+    inputs:
+      creator:
+        description: TikTok name, like @creator
+        required: true
+      count:
+        description: How many videos
+        default: "8"
+
+permissions:
+  contents: read
+
+jobs:
+  clips:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install yt-dlp
+      - shell: python
+        env:
+          PYTHONUTF8: "1"
+          CREATOR: ${{ inputs.creator }}
+          COUNT: ${{ inputs.count }}
+        run: |
+          import base64, json, os, re, subprocess, sys
+          from pathlib import Path
+          who, n = os.environ["CREATOR"].lstrip("@"), int(os.environ["COUNT"])
+          assert re.fullmatch(r"[\w.]+", who) and 0 < n <= 12
+          y = [sys.executable, "-m", "yt_dlp", "--no-warnings"]
+          v = json.loads(subprocess.run(y + ["--flat-playlist", "-J", "--playlist-end", "40", f"https://www.tiktok.com/@{who}"], capture_output=True, text=True).stdout)["entries"]
+          v = [e for e in v if 5 <= (e.get("duration") or 0) <= 30]
+          print("INFO  list", len(v), flush=True)
+          got = 0
+          for e in v:
+              r = subprocess.run(y + ["-f", "b[vcodec^=h264]/b", "--max-filesize", "10M", "-o", f"{e['id']}.%(ext)s", f"https://www.tiktok.com/@{who}/video/{e['id']}"], capture_output=True, text=True)
+              for f in Path(".").glob(f"{e['id']}.*"):
+                  d = base64.b64encode(f.read_bytes()).decode()
+                  print("INFO  got", f.name, f.stat().st_size, e.get("duration"))
+                  for i in range(0, len(d), 60000):
+                      print(f"FILE {f.name} {d[i:i + 60000]}", flush=True)
+                  got += 1
+              if got == n:
+                  break
