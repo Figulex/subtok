@@ -73,6 +73,7 @@ pub fn router(app: Arc<App>, port: u16, raise: Arc<dyn Fn() + Send + Sync>) -> R
         .route("/api/clips/links", post(clip_links))
         .route("/api/clips/search", get(clip_search))
         .route("/api/clips/tiktok", get(clip_tiktok).post(clip_tool))
+        .route("/api/clips/hashtag", get(|State(a): S| async move { Json(json!(*a.clips.tag.lock().unwrap())) }).post(clip_tag))
         .route("/api/clips/picture", get(clip_picture))
         .route("/api/clips/item/{id}", axum::routing::delete(clip_delete).post(clip_rename))
         .route("/api/clips/item/{id}/preview", get(|State(a): S, P(id): P<String>, h: HeaderMap| async move { serve(clips::path(&a, &id)?.join("preview.webm"), h).await }))
@@ -272,6 +273,14 @@ async fn clip_search(State(a): S, Query(q): Q) -> R<Json<Value>> {
 async fn clip_tiktok(State(a): S, Query(q): Q) -> R<Json<Value>> {
     let who = q.get("who").cloned().unwrap_or_default();
     Ok(Json(tokio::task::spawn_blocking(move || clips::tiktok(&a, &who)).await??))
+}
+async fn clip_tag(State(a): S, Json(v): Json<Value>) -> R<Json<Value>> {
+    let name = match v["do"].as_str() {
+        Some("more") => { clips::tag_ask(&a, clips::TagAsk::More); String::new() }
+        Some("close") => { clips::tag_ask(&a, clips::TagAsk::Close); String::new() }
+        _ => clips::hashtag(&a, v["tag"].as_str().unwrap_or(""))?,
+    };
+    Ok(Json(json!({ "name": name })))
 }
 async fn clip_tool(State(a): S) -> R<Json<Value>> {
     tokio::task::spawn_blocking(move || clips::get_ytdlp(&a)).await??;

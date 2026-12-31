@@ -38,6 +38,23 @@ pub struct Clips {
     kept: Mutex<HashMap<String, (Instant, Value)>>,
     /// One heavy job at a time, two downloads at a time would only fight over the disk.
     turn: Mutex<()>,
+    pub tag: Mutex<Tag>,
+    /// Shows a TikTok hashtag page in its own window. Only the Windows program has one.
+    pub tag_window: Mutex<Option<TagWindow>>,
+}
+pub type TagWindow = Box<dyn Fn(TagAsk) + Send>;
+pub enum TagAsk {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Open(String),
+    More,
+    Close,
+}
+/// What the hashtag page in the TikTok window shows.
+#[derive(Default, Serialize)]
+pub struct Tag {
+    pub name: String,
+    pub open: bool,
+    hits: Vec<Value>,
 }
 
 pub fn dir(app: &App) -> PathBuf {
@@ -323,6 +340,95 @@ pub fn links(text: &str) -> Vec<(String, String)> {
     out
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
+/// The TikTok site. Tests put their own page here.
+pub fn tiktok_site() -> String {
+    std::env::var("SUBTOK_TIKTOK").unwrap_or_else(|_| "https://www.tiktok.com".into())
+}
+#[cfg_attr(not(windows), allow(dead_code))]
+/// Is this address on TikTok itself?
+pub fn on_tiktok(url: &str) -> bool {
+    let test = std::env::var("SUBTOK_TIKTOK").is_ok_and(|b| url.starts_with(&format!("{b}/")));
+    test || url.strip_prefix("https://").and_then(|r| r.split(['/', '?', '#']).next()).is_some_and(|h| h == "tiktok.com" || h.ends_with(".tiktok.com"))
+}
+#[cfg_attr(not(windows), allow(dead_code))]
+/// TikTok's own picture servers, such as p16-sign.tiktokcdn-us.com.
+fn tiktok_picture(url: &str) -> bool {
+    let host = url.strip_prefix("https://").and_then(|r| r.split(['/', '?', '#']).next()).unwrap_or("");
+    let ours = host.strip_suffix(".com").and_then(|h| h.rsplit('.').next()).is_some_and(|d| d == "tiktokcdn" || (d.starts_with("tiktokcdn-") && d.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')));
+    ours || on_tiktok(url)
+}
+/// "#Rainy Night" or a link to a hashtag page becomes "rainynight".
+fn clean_tag(text: &str) -> Result<String> {
+    let t = text.split_once("/tag/").map_or(text, |(_, r)| r.split(['/', '?']).next().unwrap_or(""));
+    let t: String = t.chars().filter(|c| !c.is_whitespace() && *c != '#').collect::<String>().to_lowercase();
+    if t.is_empty() || t.chars().count() > 100 || !t.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        bail!("Type one hashtag, like #rainynight. Only letters and numbers.");
+    }
+    Ok(t)
+}
+/// Opens a hashtag. TikTok only shows these to a real browser window, so the program opens one and reads the list there.
+pub fn hashtag(app: &App, text: &str) -> Result<String> {
+    let t = clean_tag(text)?;
+    let w = app.clips.tag_window.lock().unwrap();
+    let ask = w.as_ref().ok_or_else(|| anyhow!("Searching by hashtag only works in the Subtok window on Windows."))?;
+    *app.clips.tag.lock().unwrap() = Tag { name: t.clone(), open: true, hits: vec![] };
+    ask(TagAsk::Open(t.clone()));
+    Ok(t)
+}
+pub fn tag_ask(app: &App, a: TagAsk) {
+    if let Some(w) = app.clips.tag_window.lock().unwrap().as_ref() {
+        w(a);
+    }
+}
+#[cfg_attr(not(windows), allow(dead_code))]
+/// Takes a message from the TikTok window. It comes from a web page, so nothing in it is trusted. True when these are the first videos.
+pub fn tag_found(app: &App, msg: &str) -> bool {
+    let v: Value = serde_json::from_str(msg).unwrap_or(Value::Null);
+    let name = percent_decode(v["tag"].as_str().unwrap_or(""));
+    let Ok(name) = clean_tag(&name) else { return false };
+    let mut t = app.clips.tag.lock().unwrap();
+    if t.name != name {
+        // The user clicked on another hashtag in the TikTok window.
+        t.name = name;
+        t.hits.clear();
+    }
+    let first = t.hits.is_empty();
+    for h in v["list"].as_array().into_iter().flatten().take(200) {
+        let (id, who) = (h["id"].as_str().unwrap_or(""), h["who"].as_str().unwrap_or(""));
+        if id.is_empty() || id.len() > 25 || !id.bytes().all(|b| b.is_ascii_digit()) || who.is_empty() || who.len() > 60 || !who.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.') {
+            continue;
+        }
+        let key = format!("tiktok:{id}");
+        let thumb = h["thumb"].as_str().filter(|u| tiktok_picture(u)).unwrap_or("").to_string();
+        let known = t.hits.iter().position(|x| x["key"] == json!(key));
+        if known.is_none() && t.hits.len() >= 600 {
+            continue;
+        }
+        let title: String = h["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).unwrap_or("TikTok video").chars().take(80).collect();
+        let page = format!("https://www.tiktok.com/@{who}/video/{id}");
+        let f = Found { url: page.clone(), name: title.clone(), from: format!("@{who} on TikTok"), page, thumb };
+        let hit = json!({ "key": key, "name": title, "from": f.from, "pic": !f.thumb.is_empty() });
+        match known {
+            Some(n) => t.hits[n] = hit,
+            None => t.hits.push(hit),
+        }
+        app.clips.found.lock().unwrap().insert(key, f);
+    }
+    first && !t.hits.is_empty()
+}
+#[cfg_attr(not(windows), allow(dead_code))]
+fn percent_decode(s: &str) -> String {
+    let (b, mut out, mut i) = (s.as_bytes(), vec![], 0);
+    while i < b.len() {
+        match (b[i], b.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok())) {
+            (b'%', Some(x)) => { out.push(x); i += 3; }
+            (c, _) => { out.push(c); i += 1; }
+        }
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
 /// The newest videos of a creator.
 pub fn tiktok(app: &App, who: &str) -> Result<Value> {
     let name: String = who.trim().trim_start_matches("https://").trim_start_matches("www.").trim_start_matches("tiktok.com/").trim_start_matches('@').split(['/', '?']).next().unwrap_or("").to_string();
@@ -394,6 +500,38 @@ fn tiktok_one(app: &Arc<App>, key: String, f: Found, meta: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hashtags() {
+        assert_eq!(clean_tag(" #Rainy Night ").unwrap(), "rainynight");
+        assert_eq!(clean_tag("https://www.tiktok.com/tag/vhs?lang=en").unwrap(), "vhs");
+        assert_eq!(clean_tag("#夜雨").unwrap(), "夜雨");
+        assert!(clean_tag("#").is_err() && clean_tag("a/../b").is_err() && clean_tag("x\"y").is_err());
+        assert!(on_tiktok("https://www.tiktok.com/tag/a") && !on_tiktok("https://tiktok.com.evil.com/") && !on_tiktok("http://www.tiktok.com/") && !on_tiktok("https://evil.com/tiktok.com/"));
+        assert!(tiktok_picture("https://p16-sign.tiktokcdn-us.com/a.jpg") && tiktok_picture("https://p19.tiktokcdn.com/a") && !tiktok_picture("https://127.0.0.1/a") && !tiktok_picture("https://tiktokcdn.com.evil.com/a") && !tiktok_picture("https://evil.com/.tiktokcdn.com"));
+    }
+
+    #[test]
+    fn reads_the_hashtag_page() {
+        let root = std::env::temp_dir().join(format!("subtok-tag-{}", std::process::id()));
+        let app = App::new(root.clone()).unwrap();
+        let ok = r#"{"tag":"rainynight","list":[{"id":"11","who":"a.b","name":"rain","thumb":""},{"id":"12; rm","who":"a","name":"x"},{"id":"13","who":"../x","name":"x"}]}"#;
+        assert!(tag_found(&app, ok));
+        assert!(!tag_found(&app, r#"{"tag":"rainynight","list":[{"id":"11","who":"a.b","name":"rain","thumb":"https://p16.tiktokcdn.com/x"},{"id":"14","who":"c","name":"","thumb":"https://evil.com/x"}]}"#));
+        assert!(!tag_found(&app, "nonsense"));
+        {
+            let t = app.clips.tag.lock().unwrap();
+            assert_eq!(t.hits.len(), 2);
+            assert_eq!((&t.hits[0]["pic"], &t.hits[1]["pic"], &t.hits[1]["name"]), (&json!(true), &json!(false), &json!("TikTok video")));
+        }
+        assert_eq!(app.clips.found.lock().unwrap()["tiktok:11"].url, "https://www.tiktok.com/@a.b/video/11");
+        assert!(tag_found(&app, r#"{"tag":"%E5%A4%9C","list":[{"id":"20","who":"d"}]}"#));
+        {
+            let t = app.clips.tag.lock().unwrap();
+            assert_eq!((t.name.as_str(), t.hits.len()), ("夜", 1));
+        }
+        let _ = fs::remove_dir_all(root);
+    }
 
     #[test]
     fn finds_links_in_any_text() {

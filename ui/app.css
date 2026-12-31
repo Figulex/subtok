@@ -110,6 +110,7 @@ input[type=color]::-webkit-color-swatch{border:0;opacity:0}
 .lines.y::after{content:'';position:absolute;top:50%;left:0;right:0;height:1px;background:#f2b35b}
 .guide{position:absolute;inset:0;pointer-events:none;font-size:13px;color:#fff}
 .guide div{position:absolute;display:flex;align-items:center;justify-content:center;background:#e0483a55;border:1px dashed #ff9d92;text-shadow:0 1px 3px #000}
+.stack{display:flex;flex-direction:column;gap:12px}
 .vids{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:10px}
 .vt{position:relative;min-width:0}
 .vt>button:first-child{display:block;width:100%;height:auto;padding:0 0 4px;background:transparent;text-align:left;font-size:14px;line-height:1.3;border-radius:7px}

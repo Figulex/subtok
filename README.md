@@ -9,7 +9,7 @@ Parts 1 to 3 of 4: add a song or a video, get the BPM and the lyrics, fix the wo
 2. Open `Subtok.exe`.
 3. Choose a speech model and press Download (once: about 4.1 GB for Accurate with an NVIDIA card, about 1.5 GB for Quick).
 
-Saved videos are in `Videos\Subtok`. Songs, models and `log.txt` are in `%LOCALAPPDATA%\Subtok`. Everything runs on this PC. A lyrics search only sends the title and artist to lrclib.net. A video search only sends your search words and your own key to Pixabay or Coverr. Only use TikTok videos of creators who allow it.
+Saved videos are in `Videos\Subtok`. Songs, models and `log.txt` are in `%LOCALAPPDATA%\Subtok`. Everything runs on this PC. A lyrics search only sends the title and artist to lrclib.net. A video search only sends your search words and your own key to Pixabay or Coverr. A TikTok hashtag search opens the real TikTok page in a second window, so TikTok sees that visit like in a browser. Only use TikTok videos of creators who allow it.
 
 ## Keys in the editor
 Space: play or pause. Left and right: previous and next word. Comma and dot: move the word 0.02 s. Enter: this word is correct. Ctrl+Z and Ctrl+Y: undo and redo.

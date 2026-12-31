@@ -3,7 +3,7 @@
 python tests/windows.py path/to/Subtok.exe out-folder [--accurate]
 Needs: pip install playwright pillow soundfile
 """
-import json, os, re, subprocess, sys, time, traceback, urllib.request
+import base64, http.server, json, os, re, subprocess, sys, threading, time, traceback, urllib.request
 from pathlib import Path
 
 EXE, OUT, ACCURATE = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), "--accurate" in sys.argv
@@ -13,6 +13,29 @@ SONG = "https://raw.githubusercontent.com/librosa/data/main/audio/Karissa_Hobbs_
 EXPECT = {"baby", "beautiful", "day", "call", "work", "sweet", "darling", "time", "hands", "spend", "little", "man"}
 OUT.mkdir(parents=True, exist_ok=True)
 results = []
+
+
+# A stand-in for TikTok's hashtag page, built like the real one: more videos appear at the end of the page.
+PAGE = '''<!doctype html><title>#rainynight</title><h1>#rainynight</h1><div id="g"></div><script>
+let n = 0; const add = () => { for (let k = 0; k < 6; k++, n++) { const u = `https://www.tiktok.com/@maker.${n}/video/77000000000000000${10 + n}`;
+document.querySelector('#g').insertAdjacentHTML('beforeend', `<div style="height:300px"><a href="${u}"><img width="150" height="200" src="/pic.png" alt="Rain ${n} #rain created by Maker with a song"><div><a href="/@maker.${n}">Maker</a></div></a><a href="${u}">Rain ${n} <strong>#rain</strong></a></div>`); } };
+setTimeout(add, 800); addEventListener('scroll', () => { if (n === 6 && scrollY + innerHeight > document.documentElement.scrollHeight - 50) add(); });
+</script>'''
+
+
+class Site(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        ok = self.path == "/tag/rainynight"
+        pic = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+        body = PAGE.encode() if ok else pic
+        self.send_response(200)
+        self.send_header("content-type", "text/html" if ok else "image/png")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
 
 def check(name, ok, note=""):
@@ -76,7 +99,9 @@ def main():
     from playwright.sync_api import sync_playwright
     song = make_song()
     data = OUT / "data ü"
-    env = {**os.environ, "SUBTOK_DATA": str(data), "SUBTOK_DEBUG_PORT": "9333", "SUBTOK_VIDEOS": str(OUT / "videos ü")}
+    site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    env = {**os.environ, "SUBTOK_DATA": str(data), "SUBTOK_TIKTOK": f"http://127.0.0.1:{site.server_port}", "SUBTOK_DEBUG_PORT": "9333", "SUBTOK_VIDEOS": str(OUT / "videos ü")}
     app = subprocess.Popen([str(EXE)], env=env)
     try:
         with sync_playwright() as p:
@@ -164,8 +189,24 @@ def main():
             page.locator(".rail button", has_text="Clips").click()
             page.get_by_role("button", name="TikTok", exact=True).click()
             page.get_by_role("button", name="Download yt-dlp").click()
-            page.get_by_role("button", name="List videos").wait_for(timeout=180000)
+            page.locator('input[aria-label="Hashtag"]').wait_for(timeout=180000)
             check("the TikTok helper downloads", api("state")["tiktok"])
+            page.get_by_text("allow others to use them").click()
+            page.locator('input[aria-label="Hashtag"]').fill("#Rainy Night")
+            page.get_by_role("button", name="Find", exact=True).click()
+            try:
+                page.get_by_text("#rainynight: 6 videos").wait_for(timeout=40000)
+                grab("6-hashtag")
+                page.screenshot(path=OUT / "6-hashtag.png")
+                page.get_by_role("button", name="Show more").click()
+                page.get_by_text("#rainynight: 12 videos").wait_for(timeout=20000)
+                page.get_by_role("button", name="Close the TikTok window").click()
+                page.get_by_text("The TikTok window is closed").wait_for(timeout=10000)
+                check("the hashtag window lists videos", True)
+            except Exception as e:
+                grab("6-hashtag")
+                show("hashtag")
+                check("the hashtag window lists videos", False, f"{api('clips/hashtag')} {str(e)[:200]}")
             try:  # TikTok often blocks test machines, so this doesn't count
                 hits = api("clips/tiktok?who=tiktok")
                 print("INFO  TikTok list:", len(hits), "videos")

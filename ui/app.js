@@ -455,7 +455,7 @@ function editorScreen(id, say) {
   };
   // -- background videos
   const VID = { items: [], busy: [], by: {} };
-  let slot = null, source = 'My videos', chosen = new Set(), clipT = 0, fillWhen = null, found = { Pixabay: {}, Coverr: {}, TikTok: {} }, okayed = false;
+  let slot = null, source = 'My videos', chosen = new Set(), clipT = 0, fillWhen = null, found = { Pixabay: {}, Coverr: {}, TikTok: {} }, okayed = false, way = 'Hashtag', tagT = 0, tagGrid = null;
   const beat = () => 60 / (song.bpm || 120);
   const loadClips = guard(async () => {
     clearTimeout(clipT);
@@ -525,6 +525,19 @@ function editorScreen(id, say) {
   const tile = (c, o) => h('div.vt' + (o.on ? '.on' : ''), { 'data-busy': o.busy ? c.key : null }, h('button', { 'aria-pressed': o.on == null ? null : String(!!o.on), onclick: o.go, disabled: !!o.busy, title: c.name }, h('span.pic', o.pic ? h('img', { src: o.pic, alt: '', loading: 'lazy' }) : '', c.dur ? h('span.len', `${Math.round(c.dur)}s`) : '', o.mark ? h('b.mark', o.mark) : ''), h('span.cut', c.name), h('small.cut', c.from || '')), o.busy && h('div.bar', h('i', { style: `width:${(c.pct || 0) * 100}%` })), o.extra || '');
   const useClip = (id) => { if (slot != null) return setClip({ id, off: 0 }); chosen.has(id) ? chosen.delete(id) : chosen.add(id); draw(); };
   const addFiles = guard(async (files) => { for (const f of files) { toast(`Reading ${f.name}`); const c = await api('clips/file?' + new URLSearchParams({ name: f.name }), f); if (gone) return; chosen.add(c.id); await loadClips(); toast(`${c.name} is added.`); } draw(); });
+  /** Follows the hashtag page in the TikTok window. Only the grid is drawn again, so typing goes on undisturbed. */
+  const watchTag = async () => {
+    clearTimeout(tagT);
+    const F = found.TikTok; if (gone || !F.tag) return;
+    try {
+      const t = await api('clips/hashtag'), sum = (x) => x.name + x.open + x.hits.length + x.hits.filter((y) => y.pic).length;
+      const late = Date.now() - F.tagAt > 12000, more = Date.now() - (F.moreAt || 0) < 4000, now = sum(t) + late + more;
+      if (gone) return;
+      F.tag = t;
+      if (now !== F.sum) { F.sum = now; if (tagGrid?.isConnected) tagGrid.fill(); }
+    } catch { /* the next round tries again */ }
+    if (F.tag.open) tagT = setTimeout(watchTag, 1000);
+  };
   const videosCard = () => {
     const box = card('Videos', pills(['My videos', 'Pixabay', 'Coverr', 'TikTok'], source, (v) => { source = v; draw(); }));
     if (!S.saver) { box.append(h('p', 'Background videos need one extra download, the same one as for saving videos.'), h('div', h('button.go', { onclick: () => saverDialog(draw) }, `Download, ${gb(S.sizes.video)}`))); return box; }
@@ -540,16 +553,39 @@ function editorScreen(id, say) {
     }
     const F = found[source], site = source.toLowerCase(), done = (k) => VID.items.find((c) => c.key === k), working = (k) => VID.busy.some((b) => b.key === k && !b.error);
     const take = guard(async (keys) => { await api('clips/take', { keys }); await loadClips(); draw(); });
-    const grid = () => h('div.vids', (F.hits || []).map((c) => { const have = done(c.key); return working(c.key) ? tile({ ...c, ...VID.busy.find((b) => b.key === c.key) }, { busy: true, pic: `/api/clips/picture?key=${encodeURIComponent(c.key)}` }) : tile(c, { pic: `/api/clips/picture?key=${encodeURIComponent(c.key)}`, mark: have ? '✓' : '', on: have ? (slot != null ? V.clips[slot]?.id === have.id : chosen.has(have.id)) : null, go: () => have ? useClip(have.id) : take([c.key]) }); }));
+    const picOf = (c) => c.pic !== false && `/api/clips/picture?key=${encodeURIComponent(c.key)}`;
+    const grid = () => h('div.vids', (F.hits || []).map((c) => { const have = done(c.key); return working(c.key) ? tile({ ...c, ...VID.busy.find((b) => b.key === c.key) }, { busy: true, pic: picOf(c) }) : tile(c, { pic: picOf(c), mark: have ? '✓' : '', on: have ? (slot != null ? V.clips[slot]?.id === have.id : chosen.has(have.id)) : null, go: () => have ? useClip(have.id) : take([c.key]) }); }));
     if (source === 'TikTok') {
       if (!S.tiktok) { box.append(h('p', 'For TikTok you need yt-dlp, a free program that saves videos. It comes from its own GitHub page.'), h('div', h('button.go', { onclick: guard(async (e) => { e.target.disabled = true; e.target.textContent = 'Downloading'; try { await api('clips/tiktok', {}); } finally { await refresh(); if (!gone) draw(); } }) }, 'Download yt-dlp'))); return box; }
-      const who = h('input', { type: 'text', value: F.q || '', placeholder: 'creator-name', spellcheck: false, 'aria-label': "TikTok creator's name", onkeydown: (e) => { if (e.key === 'Enter') look(); } }), text = h('textarea', { 'aria-label': 'Links to TikTok videos', placeholder: 'https://www.tiktok.com/@name/video/...', style: 'height:80px' }), file = h('input', { type: 'file', accept: '.txt,.json', style: 'display:none', onchange: async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) links(await f.text()); } });
       const allowed = (f) => okayed ? f() : toast('First tick the box: only use videos of creators who allow it.');
-      const look = guard(async () => { if (!who.value.trim()) return who.focus(); F.q = who.value.trim(); F.wait = true; F.hits = []; draw(); try { F.hits = await api('clips/tiktok?' + new URLSearchParams({ who: F.q })); } finally { F.wait = false; if (!gone) draw(); } });
-      const links = (t) => allowed(guard(async () => { const r = await api('clips/links', { text: t }); toast(`${many(r.count, 'video')} on the way.`); await loadClips(); draw(); }));
-      box.append(h('label.c', h('input', { type: 'checkbox', checked: okayed, onchange: (e) => { okayed = e.target.checked; } }), 'The creators of these videos allow others to use them'), h('div.row', h('div.grow', who), h('button.strong', { onclick: look, disabled: F.wait }, F.wait ? 'Looking' : 'List videos')), h('label.f', 'Or paste links', text), h('div.row', h('button', { onclick: () => links(text.value) }, 'Get these'), h('button', { onclick: () => file.click() }, 'Open a links file'), file), ...failed);
-      const g = grid(); g.addEventListener('click', (e) => { if (!okayed && !e.target.closest('.on') && !e.target.closest('button')?.querySelector('.mark')) { e.stopPropagation(); allowed(() => {}); } }, true);
-      if (F.hits?.length) box.append(g); else if (busyTiles.length) box.append(h('div.vids', busyTiles));
+      const gate = (e) => { if (!okayed && !e.target.closest('.on') && !e.target.closest('button')?.querySelector('.mark')) { e.stopPropagation(); allowed(() => {}); } };
+      const line = (label, placeholder, value, button, go) => { const i = h('input', { type: 'text', value: value || '', placeholder, spellcheck: false, 'aria-label': label, onkeydown: (e) => { if (e.key === 'Enter') go(i.value.trim() || i.focus()); } }); return h('div.row', h('div.grow', i), h('button.strong', { onclick: () => go(i.value.trim() || i.focus()), disabled: F.wait }, F.wait ? 'Looking' : button)); };
+      box.append(pills(['Hashtag', 'Creator', 'Links'], way, (v) => { way = v; F.hits = []; draw(); }), h('label.c', h('input', { type: 'checkbox', checked: okayed, onchange: (e) => { okayed = e.target.checked; } }), 'The creators of these videos allow others to use them'), ...failed);
+      if (way === 'Hashtag') {
+        const say = guard(async (what) => { await api('clips/hashtag', { do: what }); if (what === 'more') F.moreAt = Date.now(); watchTag(); });
+        tagGrid = h('div.stack'); tagGrid.addEventListener('click', gate, true);
+        tagGrid.fill = () => {
+          const t = F.tag; if (!t) return;
+          F.hits = t.hits;
+          const waiting = t.open && Date.now() - (F.moreAt || 0) < 4000;
+          tagGrid.replaceChildren(...[
+            t.hits.length ? h('p.muted', `#${t.name}: ${many(t.hits.length, 'video')}. Click the ones you want. The creator's name is below each video.`) : h('p.note', !t.open ? `The TikTok window is closed. Search again to see #${t.name}.` : Date.now() - F.tagAt > 12000 ? 'No videos yet. Look at the TikTok window: it may ask you something first.' : `Opening #${t.name} in a TikTok window.`),
+            t.hits.length > 0 && grid(),
+            t.hits.length > 0 && h('div.row', t.open ? h('button', { onclick: () => say('more'), disabled: waiting }, waiting ? 'Looking' : 'Show more') : h('span.muted', 'The TikTok window is closed.'), t.open && h('button.plain', { onclick: () => say('close') }, 'Close the TikTok window')),
+          ].filter(Boolean));
+        };
+        box.append(line('Hashtag', '#rainynight', F.tag?.name ? '#' + F.tag.name : '', 'Find', guard(async (q) => { if (!q) return; const r = await api('clips/hashtag', { tag: q }); F.tag = { name: r.name, open: true, hits: [] }; F.tagAt = Date.now(); F.moreAt = 0; draw(); watchTag(); })), tagGrid);
+        tagGrid.fill();
+        return box;
+      }
+      if (way === 'Links') {
+        const links = (t) => allowed(guard(async () => { const r = await api('clips/links', { text: t }); toast(`${many(r.count, 'video')} on the way.`); await loadClips(); draw(); }));
+        const text = h('textarea', { 'aria-label': 'Links to TikTok videos', placeholder: 'https://www.tiktok.com/@name/video/...', style: 'height:80px' }), file = h('input', { type: 'file', accept: '.txt,.json', style: 'display:none', onchange: async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) links(await f.text()); } });
+        box.append(h('label.f', 'Paste links to videos', text), h('div.row', h('button.strong', { onclick: () => links(text.value) }, 'Get these'), h('button', { onclick: () => file.click() }, 'Open a links file'), file), busyTiles.length ? h('div.vids', busyTiles) : '');
+        return box;
+      }
+      box.append(line("TikTok creator's name", 'creator-name', F.q, 'List videos', guard(async (q) => { if (!q) return; F.q = q; F.wait = true; F.hits = []; draw(); try { F.hits = await api('clips/tiktok?' + new URLSearchParams({ who: F.q })); } finally { F.wait = false; if (!gone) draw(); } })));
+      if (F.hits?.length) { const g = grid(); g.addEventListener('click', gate, true); box.append(g); } else if (busyTiles.length) box.append(h('div.vids', busyTiles));
       return box;
     }
     const keys = S.settings.keys || {};
@@ -881,7 +917,7 @@ function editorScreen(id, say) {
   const keyup = (e) => { if (e.key === ' ' && e.target.tagName === 'BUTTON' && root.contains(e.target)) e.preventDefault(); };
   window.addEventListener('keydown', keys); window.addEventListener('keyup', keyup);
   window.addEventListener('pagehide', flush);
-  me.leave = () => { gone = true; clearTimeout(clipT); vids.forEach((v) => { v.pause(); v.removeAttribute('src'); }); vids.clear(); cancelAnimationFrame(raf); clearTimeout(jobT); flush(); A.pause(); A.onerror = null; A.removeAttribute('src'); A.load(); window.removeEventListener('keydown', keys); window.removeEventListener('keyup', keyup); window.removeEventListener('pagehide', flush); };
+  me.leave = () => { gone = true; clearTimeout(clipT); clearTimeout(tagT); if (found.TikTok.tag?.open) api('clips/hashtag', { do: 'close' }).catch(() => {}); vids.forEach((v) => { v.pause(); v.removeAttribute('src'); }); vids.clear(); cancelAnimationFrame(raf); clearTimeout(jobT); flush(); A.pause(); A.onerror = null; A.removeAttribute('src'); A.load(); window.removeEventListener('keydown', keys); window.removeEventListener('keyup', keyup); window.removeEventListener('pagehide', flush); };
 
   guard(async () => {
     try { [song, peaks] = await Promise.all([api('songs/' + id), api(`songs/${id}/peaks`)]); } catch (e) { show(songsScreen); throw e; }
