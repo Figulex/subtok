@@ -20,11 +20,12 @@ pub struct Heard {
 }
 
 /// All paths are relative to `root`, so odd letters in the user's folder name can't break anything.
-pub fn listen(exe: &Path, root: &Path, model: &str, dir: &str, lang: &str, gpu: bool, on: &mut dyn FnMut(f32) -> Result<()>) -> Result<(Vec<Heard>, String)> {
+#[allow(clippy::too_many_arguments)]
+pub fn listen(exe: &Path, root: &Path, model: &str, dir: &str, sound: &str, lang: &str, gpu: bool, on: &mut dyn FnMut(f32) -> Result<()>) -> Result<(Vec<Heard>, String)> {
     let out = format!("{dir}/heard-raw");
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 12) / if gpu { 2 } else { 1 };
     let mut c = Command::new(exe);
-    c.current_dir(root).args(["-m", model, "-f", &format!("{dir}/voice.wav"), "-l", lang, "-ojf", "-of", &out, "-pp", "-mc", "0", "-t", &threads.max(2).to_string()]);
+    c.current_dir(root).args(["-m", model, "-f", &format!("{dir}/{sound}"), "-l", lang, "-ojf", "-of", &out, "-pp", "-mc", "0", "-t", &threads.max(2).to_string()]);
     if !gpu {
         c.arg("-ng");
     }

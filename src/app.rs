@@ -342,15 +342,31 @@ impl App {
         self.step(i, "done", 1.0, "Done")
     }
 
+    fn song_file(&self, id: &str) -> Option<PathBuf> {
+        fs::read_dir(self.dir(id).ok()?).ok()?.flatten().map(|e| e.path()).find(|p| p.file_stem().is_some_and(|s| s == "song") && p.extension().is_some_and(|e| e != "json"))
+    }
+
     fn hear(&self, i: usize, id: &str, lang: &str) -> Result<(Vec<whisper::Heard>, String)> {
         self.step(i, "run", 0.0, "Loading the speech model")?;
         let (exe, model, dir) = (self.root.join(setup::WHISPER), setup::model_file(&self.model()), format!("songs/{id}"));
         let mut on = |p: f32| self.step(i, "run", p, &format!("{}%", (p * 100.0) as u32));
         let gpu = cfg!(windows) && setup::nvidia() && self.gpu();
-        let mut r = whisper::listen(&exe, &self.root, model, &dir, lang, gpu, &mut on);
+        let mut r = whisper::listen(&exe, &self.root, model, &dir, "voice.wav", lang, gpu, &mut on);
         if let (Err(e), true, false) = (&r, gpu, self.stop_job.load(Ordering::Relaxed)) {
             self.log(&format!("graphics card failed for listening, using the processor: {e:#}"));
-            r = whisper::listen(&exe, &self.root, model, &dir, lang, false, &mut on);
+            r = whisper::listen(&exe, &self.root, model, &dir, "voice.wav", lang, false, &mut on);
+        }
+        if let (Ok((h, _)), Some(song)) = (&r, self.song_file(id)) {
+            if h.is_empty() {
+                // In very loud music the voice on its own can sound too strange. The whole song is a second chance.
+                let (x, _) = self.read_sound(&song)?;
+                let mix = self.dir(id)?.join("mix.wav");
+                audio::write_wav(&mix, &x.resampled(16000).mono(), 16000)?;
+                let again = whisper::listen(&exe, &self.root, model, &dir, "mix.wav", lang, false, &mut on);
+                let _ = fs::remove_file(mix);
+                self.log(&format!("no words in the voice, {} in the whole song", again.as_ref().map(|a| a.0.len()).unwrap_or(0)));
+                r = again;
+            }
         }
         let (mut heard, lang) = r?;
         // Words "heard" where nobody sings are made up.
