@@ -34,7 +34,7 @@ Things that were hard to find out:
 - whisper-cli gets relative paths with the data folder as working folder, so odd letters in the user name can't break it.
 - `-mc 0` for whisper stops it from repeating lines in songs.
 - The .exe needs the manifest in `res/` (common controls v6), or it may not start.
-- `SUBTOK_DATA`, `SUBTOK_LYRICS` and `SUBTOK_MIRROR` change the data folder, lyrics site and download place for tests. `--no-window` starts only the server.
+- `SUBTOK_DATA`, `SUBTOK_LYRICS` and `SUBTOK_MIRROR` change the data folder, lyrics site and download place for tests. `SUBTOK_DEBUG_PORT` opens a port that lets the test drive the window. `--no-window` starts only the server.
 
 ## Tests
 `cargo test` for the logic. `tests/windows.py` drives the real window; GitHub Actions runs it on every push. Put `[accurate]` in a commit message to test the 3 GB model too. Never commit songs, lyrics or models.

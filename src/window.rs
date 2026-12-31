@@ -7,7 +7,7 @@ use tao::{
     event_loop::{ControlFlow, EventLoop, EventLoopBuilder},
     window::{Icon, WindowBuilder},
 };
-use wry::{WebContext, WebViewBuilder};
+use wry::{WebContext, WebViewBuilder, WebViewBuilderExtWindows};
 
 type Raise = Arc<dyn Fn() + Send + Sync>;
 pub fn prepare() -> (Raise, EventLoop<()>) {
@@ -40,7 +40,13 @@ pub fn open(el: EventLoop<()>, url: &str, app: Arc<App>) -> anyhow::Result<()> {
         .build(&el)?;
     let mut ctx = WebContext::new(Some(app.root.join("window")));
     let base = url.to_string();
+    // The same settings that wry uses itself, plus a port for tests/windows.py when it asks for one.
+    let mut args = String::from("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required");
+    if let Some(p) = std::env::var("SUBTOK_DEBUG_PORT").ok().and_then(|p| p.parse::<u16>().ok()) {
+        args += &format!(" --remote-debugging-port={p}");
+    }
     let made = WebViewBuilder::new_with_web_context(&mut ctx)
+        .with_additional_browser_args(args)
         .with_url(url)
         .with_background_color((38, 38, 38, 255))
         .with_navigation_handler(move |u| u.starts_with(&base) || u == "about:blank")

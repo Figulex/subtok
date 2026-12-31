@@ -33,6 +33,30 @@ def grab(name):
         print("no desktop picture:", e)
 
 
+def show(name):
+    """Prints a small desktop picture into the log, for when the screenshots can't be downloaded."""
+    import base64, io
+    try:
+        from PIL import ImageGrab
+        im = ImageGrab.grab().convert("RGB")
+        im.thumbnail((900, 700))
+        b = io.BytesIO()
+        im.save(b, "JPEG", quality=45)
+        print(f"PICTURE {name} {base64.b64encode(b.getvalue()).decode()}", flush=True)
+    except Exception as e:
+        print("no picture:", e)
+
+
+def explain():
+    for u in ("http://127.0.0.1:9333/json/version", "http://127.0.0.1:9333/json/list", API + "ping"):
+        try:
+            print(u, urllib.request.urlopen(u, timeout=5).read().decode()[:1500])
+        except Exception as e:
+            print(u, repr(e))
+    ps = "Get-CimInstance Win32_Process | ? { $_.Name -match 'subtok|msedgewebview2' } | select ProcessId,Name,CommandLine | fl; Get-Process | ? MainWindowTitle | select Name,MainWindowTitle | fl"
+    print(subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True).stdout[:6000])
+
+
 def make_song():
     import soundfile as sf
     raw = OUT / "song.ogg"
@@ -52,23 +76,27 @@ def main():
     from playwright.sync_api import sync_playwright
     song = make_song()
     data = OUT / "data ü"
-    env = {**os.environ, "SUBTOK_DATA": str(data), "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=9333 --autoplay-policy=no-user-gesture-required"}
+    env = {**os.environ, "SUBTOK_DATA": str(data), "SUBTOK_DEBUG_PORT": "9333"}
     app = subprocess.Popen([str(EXE)], env=env)
     try:
         with sync_playwright() as p:
-            page = None
+            page, why = None, None
             for _ in range(60):
                 time.sleep(1)
                 try:
                     b = p.chromium.connect_over_cdp("http://127.0.0.1:9333")
                     page = next(q for c in b.contexts for q in c.pages if "47831" in q.url)
                     break
-                except Exception:
+                except Exception as e:
+                    why = e
                     if app.poll() is not None:
                         break
             check("the window opens", page is not None, "" if page else f"exit code {app.poll()}")
             grab("1-start")
             if not page:
+                print("last error:", repr(why)[:600])
+                explain()
+                show("start")
                 return
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
@@ -161,6 +189,7 @@ try:
     main()
 except Exception:
     traceback.print_exc()
+    show("error")
     grab("9-error")
     check("the test ran to the end", False, "see above")
 bad = [r for r in results if not r[1]]
